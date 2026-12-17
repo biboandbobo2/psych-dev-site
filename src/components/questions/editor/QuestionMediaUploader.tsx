@@ -2,11 +2,9 @@ import { useState, useRef } from 'react';
 import {
   uploadQuestionImage,
   uploadQuestionAudio,
-  deleteMediaFile,
   validateYouTubeUrl,
   getYouTubeEmbedUrl,
 } from '../../../utils/mediaUpload';
-import { debugError } from '../../../lib/debug';
 
 interface QuestionMediaUploaderProps {
   questionId: string;
@@ -54,15 +52,7 @@ export function QuestionMediaUploader({
     }
   };
 
-  const handleImageRemove = async () => {
-    if (!imageUrl) return;
-    try {
-      await deleteMediaFile(imageUrl);
-      onImageChange(undefined);
-    } catch (error) {
-      debugError('Ошибка удаления изображения:', error);
-    }
-  };
+  const handleImageRemove = () => onImageChange(undefined);
 
   const handleAudioUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -82,15 +72,7 @@ export function QuestionMediaUploader({
     }
   };
 
-  const handleAudioRemove = async () => {
-    if (!audioUrl) return;
-    try {
-      await deleteMediaFile(audioUrl);
-      onAudioChange(undefined);
-    } catch (error) {
-      debugError('Ошибка удаления аудио:', error);
-    }
-  };
+  const handleAudioRemove = () => onAudioChange(undefined);
 
   const handleVideoUrlChange = (value: string) => {
     setVideoUrlInput(value);

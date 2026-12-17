@@ -111,7 +111,7 @@ interface TestsPageProps {
 }
 
 function TestsPageComponent({ rubricFilter }: TestsPageProps) {
-  const { user } = useAuth();
+  const { user, hasCourseAccess } = useAuth();
   const [searchParams] = useSearchParams();
   const { currentCourse, setCurrentCourse } = useCourseStore();
   const { loading: coursesLoading } = useCourses();
@@ -138,6 +138,11 @@ function TestsPageComponent({ rubricFilter }: TestsPageProps) {
   useEffect(() => {
     let cancelled = false;
     const loadTests = async () => {
+      if (!user) {
+        setFirestoreTests([]);
+        setLoadingTests(false);
+        return;
+      }
       try {
         setLoadingTests(true);
         const tests = await getPublishedTests();
@@ -155,7 +160,7 @@ function TestsPageComponent({ rubricFilter }: TestsPageProps) {
     return () => {
       cancelled = true;
     };
-  }, [rubricFilter]);
+  }, [rubricFilter, user]);
 
   // Результаты пользователя — параллельно со списком тестов
   useEffect(() => {
@@ -204,7 +209,7 @@ function TestsPageComponent({ rubricFilter }: TestsPageProps) {
     filtered = filtered.filter((test) => {
       // Если у теста нет поля course, считаем его тестом психологии развития (обратная совместимость)
       const testCourse = test.course || 'development';
-      return testCourse === currentCourse;
+      return testCourse === currentCourse && hasCourseAccess(testCourse);
     });
 
     // Фильтр по рубрике
@@ -221,7 +226,7 @@ function TestsPageComponent({ rubricFilter }: TestsPageProps) {
     }
 
     return filtered.sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime());
-  }, [firestoreTests, rubricFilter, currentCourse, lessons]);
+  }, [firestoreTests, rubricFilter, currentCourse, lessons, hasCourseAccess]);
 
   const testChains = useMemo(() => buildTestChains(filteredTests), [filteredTests]);
 
@@ -239,6 +244,12 @@ function TestsPageComponent({ rubricFilter }: TestsPageProps) {
   if (!coursesLoading && !currentCourse && !courseParam) {
     return <Navigate to="/home" replace />;
   }
+
+  const requestedCourse = courseParam || currentCourse;
+  if (requestedCourse && !hasCourseAccess(requestedCourse)) {
+    return <div className="p-8 text-center">Тесты недоступны. Проверьте доступ к курсу.</div>;
+  }
+  if (courseParam && courseParam !== currentCourse) return <LoadingSkeleton />;
 
   return (
     <div className="min-h-screen bg-gradient-to-br from-gray-50 to-blue-50 py-12 px-4">

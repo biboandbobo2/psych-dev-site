@@ -5,6 +5,7 @@ import { debugError } from '../../../../lib/debug';
 interface PendingDelete {
   id: string;
   title: string;
+  updatedAt: Date;
 }
 
 interface FeedbackState {
@@ -39,7 +40,7 @@ export function useTestDelete(onDeleted: () => void) {
     }
   }, [pendingDelete]);
 
-  const handleRequestDelete = useCallback((test: { id: string; title: string }) => {
+  const handleRequestDelete = useCallback((test: PendingDelete) => {
     setPendingDelete(test);
   }, []);
 
@@ -53,7 +54,7 @@ export function useTestDelete(onDeleted: () => void) {
 
       try {
         setIsDeleting(true);
-        await deleteTest(pendingDelete.id);
+        await deleteTest(pendingDelete.id, pendingDelete.updatedAt);
         onFeedback({
           type: 'success',
           message: `Тест «${pendingDelete.title}» удалён`,
@@ -64,7 +65,7 @@ export function useTestDelete(onDeleted: () => void) {
         debugError('Ошибка удаления теста:', err);
         onFeedback({
           type: 'error',
-          message: 'Не удалось удалить тест. Попробуйте ещё раз.',
+          message: 'Не удалось удалить тест. Обновите список и проверьте, не изменился ли он.',
         });
       } finally {
         setIsDeleting(false);

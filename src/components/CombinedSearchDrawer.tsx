@@ -10,8 +10,7 @@ import { useClinicalTopics } from '../hooks/useClinicalTopics';
 import { useGeneralTopics } from '../hooks/useGeneralTopics';
 import { useSearchHistory } from '../hooks';
 import { useContentSearchStore } from '../stores';
-import { getPublishedTestsWithQuestions } from '../lib/tests';
-import type { Test } from '../types/tests';
+import { useSearchTests } from '../features/contentSearch/hooks/useSearchTests';
 
 type SearchTab = 'content' | 'research';
 
@@ -35,24 +34,13 @@ export function CombinedSearchDrawer({ open, onClose }: CombinedSearchDrawerProp
   const { periods, loading: periodsLoading } = usePeriods();
   const { topics: clinicalTopics, loading: clinicalLoading } = useClinicalTopics();
   const { topics: generalTopics, loading: generalLoading } = useGeneralTopics();
-  const [tests, setTests] = useState<Test[]>([]);
-  const [testsLoading, setTestsLoading] = useState(false);
-  const testsLoadedRef = useRef(false);
+  const { tests, testsLoading } = useSearchTests(open);
   const { chunks: transcriptSearchChunks, loading: transcriptSearchLoading } = useTranscriptSearchChunks(
     open,
     contentInputValue
   );
 
-  useEffect(() => {
-    if (!open || testsLoadedRef.current) return;
-    setTestsLoading(true);
-    getPublishedTestsWithQuestions()
-      .then((loadedTests) => {
-        setTests(loadedTests);
-        testsLoadedRef.current = true;
-      })
-      .finally(() => setTestsLoading(false));
-  }, [open]);
+
 
   const isContentLoading =
     periodsLoading || clinicalLoading || generalLoading || testsLoading || transcriptSearchLoading;

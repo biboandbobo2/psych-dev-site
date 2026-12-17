@@ -1,19 +1,20 @@
 import {
   collection,
   doc,
-  getDoc,
+  getDocFromServer,
   getDocs,
   addDoc,
   updateDoc,
-  deleteDoc,
+  writeBatch,
   deleteField,
-  setDoc,
+  runTransaction,
   query,
   where,
   orderBy,
   limit,
   serverTimestamp,
 } from 'firebase/firestore';
+import { denied, readTestContent } from './testCourseAccess';
 import { db } from './firebase';
 import type {
   Test,
@@ -49,12 +50,12 @@ export function questionsDocRef(testId: string) {
 function firestoreToTestSummary(id: string, data: any): TestSummary {
   // Безопасное преобразование Timestamp в Date
   const toDate = (timestamp: any): Date => {
-    if (!timestamp) return new Date();
+    if (!timestamp) return new Date(0);
     if (timestamp.toDate && typeof timestamp.toDate === 'function') {
       return timestamp.toDate();
     }
     if (timestamp instanceof Date) return timestamp;
-    return new Date();
+    return new Date(0);
   };
 
   // Fallback на embedded questions — документы до миграции в subdoc
@@ -97,7 +98,7 @@ function normalizeQuestions(raw: unknown): TestQuestion[] {
  * Собрать полный тест: метаданные + вопросы из subdoc,
  * с fallback на embedded questions (документы до миграции).
  */
-function buildFullTest(id: string, data: any, contentData: any | undefined): Test {
+export function buildFullTest(id: string, data: any, contentData: any | undefined): Test {
   const questions =
     contentData !== undefined
       ? normalizeQuestions(contentData?.questions)
@@ -119,6 +120,14 @@ export async function getAllTests(): Promise<TestSummary[]> {
 
   debugLog('✅ [getAllTests] Загружено тестов:', tests.length);
   return tests;
+}
+
+export async function getEditableTests(course: string, ownerUid?: string): Promise<TestSummary[]> {
+  const filters = [where('course', '==', course)];
+  if (ownerUid) filters.push(where('createdBy', '==', ownerUid));
+  const snapshot = await getDocs(query(collection(db, TESTS_COLLECTION), ...filters));
+  return snapshot.docs.map(item => firestoreToTestSummary(item.id, item.data()))
+    .sort((a, b) => b.updatedAt.getTime() - a.updatedAt.getTime());
 }
 
 /**
@@ -159,20 +168,25 @@ export async function getNextLevelTest(testId: string): Promise<TestSummary | nu
  * Получить опубликованные тесты с вопросами (для поиска по контенту).
  * Дорогая операция — использовать только там, где нужны тексты вопросов.
  */
-export async function getPublishedTestsWithQuestions(): Promise<Test[]> {
+export async function getPublishedTestsWithQuestions(hasAccess: (course: string) => boolean = () => true): Promise<Test[]> {
   debugLog('🔵 [getPublishedTestsWithQuestions] Загружаем тесты с вопросами...');
   const testsRef = collection(db, TESTS_COLLECTION);
   const q = query(testsRef, where('status', '==', 'published'), orderBy('updatedAt', 'desc'));
 
   const snapshot = await getDocs(q);
   const tests = await Promise.all(
-    snapshot.docs.map(async (testDoc) => {
+    snapshot.docs.filter(item => hasAccess(item.data().course)).map(async (testDoc) => {
       const data = testDoc.data();
       // Документы до миграции хранят вопросы embedded — subdoc не запрашиваем
       if (Array.isArray(data.questions)) {
         return buildFullTest(testDoc.id, data, undefined);
       }
-      const contentSnapshot = await getDoc(questionsDocRef(testDoc.id));
+      const contentSnapshot = await readTestContent(questionsDocRef(testDoc.id), data.course)
+        .catch(error => {
+          if (denied(error)) return null;
+          throw error;
+        });
+      if (!contentSnapshot) return null;
       return buildFullTest(
         testDoc.id,
         data,
@@ -182,7 +196,7 @@ export async function getPublishedTestsWithQuestions(): Promise<Test[]> {
   );
 
   debugLog('✅ [getPublishedTestsWithQuestions] Загружено тестов:', tests.length);
-  return tests;
+  return tests.filter((test): test is Test => test !== null);
 }
 
 /**
@@ -191,16 +205,16 @@ export async function getPublishedTestsWithQuestions(): Promise<Test[]> {
 export async function getTestById(testId: string): Promise<Test | null> {
   debugLog('🔵 [getTestById] Загружаем тест:', testId);
   const testRef = doc(db, TESTS_COLLECTION, testId);
-  const [snapshot, contentSnapshot] = await Promise.all([
-    getDoc(testRef),
-    getDoc(questionsDocRef(testId)),
-  ]);
-
+  const snapshot = await getDocFromServer(testRef);
   if (!snapshot.exists()) {
     debugError('❌ [getTestById] Тест не найден');
     return null;
   }
 
+  const contentSnapshot = await readTestContent(questionsDocRef(testId), snapshot.data().course);
+  if (!contentSnapshot.exists() && !Array.isArray(snapshot.data().questions)) {
+    if (snapshot.data().questionCount > 0) throw new Error('Вопросы теста не найдены');
+  }
   const test = buildFullTest(
     snapshot.id,
     snapshot.data(),
@@ -225,8 +239,6 @@ export async function createTest(
   const data = removeUndefined({
     ...rest,
     requiredPercentage: testData.requiredPercentage ?? 70,
-    createdAt: serverTimestamp(),
-    updatedAt: serverTimestamp(),
     createdBy: userId,
     appearance: sanitizeAppearanceForWrite(appearance),
     defaultRevealPolicy: defaultRevealPolicy
@@ -234,7 +246,7 @@ export async function createTest(
       : undefined,
   });
 
-  const docRef = await addDoc(testsRef, data);
+  const docRef = await addDoc(testsRef, { ...data, createdAt: serverTimestamp(), updatedAt: serverTimestamp() });
   debugLog('✅ [createTest] Тест создан с ID:', docRef.id);
   return docRef.id;
 }
@@ -260,10 +272,9 @@ export async function updateTest(
         : defaultRevealPolicy
         ? sanitizeRevealPolicyForWrite(defaultRevealPolicy)
         : undefined,
-    updatedAt: serverTimestamp(),
   });
 
-  await updateDoc(testRef, data);
+  await updateDoc(testRef, { ...data, updatedAt: serverTimestamp() });
   debugLog('✅ [updateTest] Тест обновлён');
 }
 
@@ -278,30 +289,42 @@ export async function updateTestQuestions(
 
   const testRef = doc(db, TESTS_COLLECTION, testId);
 
-  await setDoc(questionsDocRef(testId), {
+  const batch = writeBatch(db);
+  batch.set(questionsDocRef(testId), {
     questions: questions.map((question, index) => sanitizeQuestionForWrite(question, index)),
   });
-  await updateDoc(testRef, {
+  batch.update(testRef, {
     // Подчищаем embedded questions у документов до миграции
     questions: deleteField(),
     questionCount: questions.length,
     updatedAt: serverTimestamp(),
   });
 
+  await batch.commit();
   debugLog('✅ [updateTestQuestions] Вопросы обновлены, количество:', questions.length);
 }
 
 /**
  * Удалить тест
  */
-export async function deleteTest(testId: string): Promise<void> {
-  debugLog('🔵 [deleteTest] Удаляем тест:', testId);
+async function changeTestStatus(testId: string, expected: Date | undefined, remove: boolean) {
+  const ref = doc(db, TESTS_COLLECTION, testId);
+  await runTransaction(db, async tx => {
+    const current = await tx.get(ref);
+    if (!current.exists() || (expected && firestoreToTestSummary(testId, current.data()).updatedAt.getTime() !== expected.getTime())) {
+      throw new Error('Тест изменился после открытия');
+    }
+    if (remove) {
+      tx.delete(questionsDocRef(testId));
+      tx.delete(ref);
+    } else {
+      tx.update(ref, { status: 'unpublished', updatedAt: serverTimestamp() });
+    }
+  });
+}
 
-  const testRef = doc(db, TESTS_COLLECTION, testId);
-  await deleteDoc(questionsDocRef(testId));
-  await deleteDoc(testRef);
-
-  debugLog('✅ [deleteTest] Тест удалён');
+export async function deleteTest(testId: string, expected?: Date): Promise<void> {
+  await changeTestStatus(testId, expected, true);
 }
 
 /**
@@ -318,10 +341,10 @@ export async function publishTest(testId: string): Promise<void> {
 /**
  * Снять тест с публикации (пометить как "unpublished")
  */
-export async function unpublishTest(testId: string): Promise<void> {
+export async function unpublishTest(testId: string, expected?: Date): Promise<void> {
   debugLog('🔵 [unpublishTest] Снимаем тест с публикации:', testId);
 
-  await updateTest(testId, { status: 'unpublished' });
+  await changeTestStatus(testId, expected, false);
 
   debugLog('✅ [unpublishTest] Тест снят с публикации');
 }
@@ -329,27 +352,10 @@ export async function unpublishTest(testId: string): Promise<void> {
 /**
  * Проверить, существует ли тест с таким названием
  */
-export async function isTestTitleUnique(title: string, excludeTestId?: string): Promise<boolean> {
-  debugLog('🔵 [isTestTitleUnique] Проверяем уникальность:', title);
-
-  const testsRef = collection(db, TESTS_COLLECTION);
-  const normalizedTitle = title.trim().toLowerCase();
-
-  const snapshot = await getDocs(testsRef);
-  const tests = snapshot.docs.map(doc => ({
-    id: doc.id,
-    title: doc.data().title,
-  }));
-
-  // Проверяем, есть ли другой тест с таким же названием
-  const duplicate = tests.find(
-    (test) =>
-      test.title.trim().toLowerCase() === normalizedTitle &&
-      test.id !== excludeTestId
-  );
-
-  const isUnique = !duplicate;
-  debugLog(isUnique ? '✅ [isTestTitleUnique] Название уникально' : '❌ [isTestTitleUnique] Название уже используется');
-
-  return isUnique;
+export async function isTestTitleUnique(
+  title: string, excludeTestId?: string, course = 'development', ownerUid?: string
+): Promise<boolean> {
+  const tests = await getEditableTests(course, ownerUid);
+  const normalized = title.trim().toLowerCase();
+  return !tests.some(test => test.id !== excludeTestId && test.title.trim().toLowerCase() === normalized);
 }

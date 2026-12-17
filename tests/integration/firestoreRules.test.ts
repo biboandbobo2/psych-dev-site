@@ -31,6 +31,7 @@ import {
   Timestamp,
   updateDoc,
   where,
+  writeBatch,
 } from 'firebase/firestore';
 
 const PROJECT_ID = 'firestore-rules-regression';
@@ -61,7 +62,7 @@ beforeEach(async () => {
     const db = ctx.firestore();
     await Promise.all([
       setDoc(doc(db, 'tests', 't1'), {
-        title: 'Published Test',
+        title: 'Published Test', createdBy: 'lecturer-uid', questionCount: 3,
         status: 'published',
         rubric: 'full-course',
         course: 'development',
@@ -167,21 +168,21 @@ beforeEach(async () => {
 });
 
 describe('tests коллекция (та самая регрессия MR-8)', () => {
-  it('аноним: get tests/<id> → success', async () => {
+  it('аноним: get tests/<id> → denied', async () => {
     const db = testEnv.unauthenticatedContext().firestore();
-    await assertSucceeds(getDoc(doc(db, 'tests', 't1')));
+    await assertFails(getDoc(doc(db, 'tests', 't1')));
   });
 
-  it('аноним: list tests where status=published → success', async () => {
+  it('аноним: list tests where status=published → denied', async () => {
     const db = testEnv.unauthenticatedContext().firestore();
-    await assertSucceeds(
+    await assertFails(
       getDocs(query(collection(db, 'tests'), where('status', '==', 'published')))
     );
   });
 
-  it('обычный авторизованный: list всех tests → success', async () => {
+  it('обычный авторизованный: list всех tests → denied', async () => {
     const db = testEnv.authenticatedContext('alice').firestore();
-    await assertSucceeds(getDocs(collection(db, 'tests')));
+    await assertFails(getDocs(collection(db, 'tests')));
   });
 
   it('обычный пользователь: write tests/<id> → denied', async () => {
@@ -198,9 +199,9 @@ describe('tests коллекция (та самая регрессия MR-8)', (
     );
   });
 
-  it('аноним: get tests/<id>/content/questions → success', async () => {
+  it('аноним: get tests/<id>/content/questions → denied', async () => {
     const db = testEnv.unauthenticatedContext().firestore();
-    await assertSucceeds(getDoc(doc(db, 'tests', 't1', 'content', 'questions')));
+    await assertFails(getDoc(doc(db, 'tests', 't1', 'content', 'questions')));
   });
 
   it('обычный пользователь: write tests/<id>/content/questions → denied', async () => {
@@ -230,12 +231,12 @@ describe('tests: запись гейтится курсом теста (AC-1)', 
       const db = ctx.firestore();
       await Promise.all([
         setDoc(doc(db, 'tests', 't-legacy'), {
-          title: 'Тест без поля course',
+          title: 'Тест без поля course', questionCount: 1,
           status: 'published',
           rubric: 'full-course',
         }),
-        setDoc(doc(db, 'tests', 't1', 'content', 'questions'), { questions: [] }),
-        setDoc(doc(db, 'tests', 't-legacy', 'content', 'questions'), { questions: [] }),
+        setDoc(doc(db, 'tests', 't1', 'content', 'questions'), { questions: [{}, {}, {}] }),
+        setDoc(doc(db, 'tests', 't-legacy', 'content', 'questions'), { questions: [{}] }),
       ]);
     });
   });
@@ -244,7 +245,7 @@ describe('tests: запись гейтится курсом теста (AC-1)', 
     const db = ownerCtx();
     await assertSucceeds(
       setDoc(doc(db, 'tests', 't-mine'), {
-        title: 'Мой тест',
+        title: 'Мой тест', createdBy: 'lecturer-uid',
         status: 'draft',
         rubric: 'full-course',
         course: 'development',
@@ -337,12 +338,21 @@ describe('tests: запись гейтится курсом теста (AC-1)', 
 
   it('админ курса: delete теста СВОЕГО курса → success, чужого → denied', async () => {
     await assertFails(deleteDoc(doc(strangerCtx(), 'tests', 't1')));
-    await assertSucceeds(deleteDoc(doc(ownerCtx(), 'tests', 't1')));
+    const db = ownerCtx();
+    await assertFails(deleteDoc(doc(db, 'tests/t1')));
+    const batch = writeBatch(db);
+    batch.delete(doc(db, 'tests/t1/content/questions'));
+    batch.delete(doc(db, 'tests/t1'));
+    await assertSucceeds(batch.commit());
   });
 
   it('админ курса: delete легаси-теста без course → denied, super-admin → success', async () => {
     await assertFails(deleteDoc(doc(ownerCtx(), 'tests', 't-legacy')));
-    await assertSucceeds(deleteDoc(doc(superCtx(), 'tests', 't-legacy')));
+    const db = superCtx();
+    const batch = writeBatch(db);
+    batch.delete(doc(db, 'tests/t-legacy/content/questions'));
+    batch.delete(doc(db, 'tests/t-legacy'));
+    await assertSucceeds(batch.commit());
   });
 
   it('админ без editableCourses: create/update/delete → denied', async () => {
@@ -357,7 +367,7 @@ describe('tests: запись гейтится курсом теста (AC-1)', 
   it('content/questions: админ курса пишет вопросы СВОЕГО теста → success', async () => {
     const db = ownerCtx();
     await assertSucceeds(
-      setDoc(doc(db, 'tests', 't1', 'content', 'questions'), { questions: [{ id: 'q1' }] })
+      setDoc(doc(db, 'tests', 't1', 'content', 'questions'), { questions: [{ id: 'q1' }, {}, {}] })
     );
   });
 
@@ -368,9 +378,13 @@ describe('tests: запись гейтится курсом теста (AC-1)', 
     );
   });
 
-  it('content/questions: админ курса удаляет вопросы своего теста → success', async () => {
+  it('content/questions: нельзя оставить тест без вопросов', async () => {
     const db = ownerCtx();
-    await assertSucceeds(deleteDoc(doc(db, 'tests', 't1', 'content', 'questions')));
+    await assertFails(deleteDoc(doc(db, 'tests', 't1', 'content', 'questions')));
+    const batch = writeBatch(db);
+    batch.update(doc(db, 'tests/t1'), { questionCount: 0 });
+    batch.set(doc(db, 'tests/t1/content/questions'), { questions: [] });
+    await assertFails(batch.commit());
   });
 
   it('content/questions: вопросы легаси-теста без course — админу denied, super-admin success', async () => {
@@ -378,24 +392,98 @@ describe('tests: запись гейтится курсом теста (AC-1)', 
       setDoc(doc(ownerCtx(), 'tests', 't-legacy', 'content', 'questions'), { questions: [] })
     );
     await assertSucceeds(
-      setDoc(doc(superCtx(), 'tests', 't-legacy', 'content', 'questions'), { questions: [] })
+      setDoc(doc(superCtx(), 'tests', 't-legacy', 'content', 'questions'), { questions: [{}] })
     );
   });
 
-  it('content/questions без родительского теста: админу denied, super-admin success', async () => {
+  it('content/questions без родительского теста: запрещено всем', async () => {
     await assertFails(
       setDoc(doc(ownerCtx(), 'tests', 't-orphan', 'content', 'questions'), { questions: [] })
     );
-    await assertSucceeds(
+    await assertFails(
       setDoc(doc(superCtx(), 'tests', 't-orphan', 'content', 'questions'), { questions: [] })
     );
   });
 
-  it('публичное чтение теста и его вопросов не сломано', async () => {
-    const db = testEnv.unauthenticatedContext().firestore();
-    await assertSucceeds(getDoc(doc(db, 'tests', 't1')));
-    await assertSucceeds(getDoc(doc(db, 'tests', 't1', 'content', 'questions')));
-    await assertSucceeds(getDoc(doc(db, 'tests', 't-legacy', 'content', 'questions')));
+  it('второй ведущий того же курса не редактирует ни карточку, ни вопросы, ни цепочку', async () => {
+    const db = testEnv.authenticatedContext('peer', { role: 'admin', editableCourses: ['development'] }).firestore();
+    const test = doc(db, 'tests/t1');
+    const content = doc(db, 'tests/t1/content/questions');
+    await assertFails(updateDoc(test, { title: 'чужой' }));
+    await assertFails(updateDoc(test, { createdBy: 'peer' }));
+    await assertFails(updateDoc(doc(ownerCtx(), 'tests/t1'), { createdBy: 'peer' }));
+    await assertFails(deleteDoc(test));
+    await assertFails(setDoc(content, { questions: [] }));
+    await assertFails(deleteDoc(content));
+    await assertFails(setDoc(doc(db, 'tests/forged'), { createdBy: 'lecturer-uid', course: 'development' }));
+    await assertFails(setDoc(doc(db, 'tests/link'), {
+      course: 'development', createdBy: 'peer', prerequisiteTestId: 't1',
+    }));
+    await assertFails(updateDoc(doc(testEnv.authenticatedContext('lecturer-uid', {
+      role: 'admin', editableCourses: ['clinical'],
+    }).firestore(), 'tests/t1'), { title: 'доступ отозван' }));
+  });
+
+  it('создание вместе с вопросами и список черновиков только автора', async () => {
+    const db = ownerCtx();
+    const batch = writeBatch(db);
+    batch.set(doc(db, 'tests/new'), { createdBy: 'lecturer-uid', course: 'development', status: 'draft' });
+    batch.set(doc(db, 'tests/new/content/questions'), { questions: [] });
+    await assertSucceeds(batch.commit());
+    const course = where('course', '==', 'development');
+    await assertSucceeds(getDocs(query(collection(db, 'tests'), course, where('createdBy', '==', 'lecturer-uid'))));
+    await assertFails(getDocs(query(collection(db, 'tests'), course)));
+    const peer = testEnv.authenticatedContext('peer', { role: 'admin', editableCourses: ['development'] }).firestore();
+    await assertFails(getDoc(doc(peer, 'tests/new')));
+    await assertFails(getDoc(doc(peer, 'tests/new/content/questions')));
+    await assertSucceeds(getDoc(doc(db, 'tests/new/content/questions')));
+    await assertSucceeds(getDocs(collection(superCtx(), 'tests')));
+  });
+
+  it('личный доступ, отзыв, запрет самовыдачи и приватность попыток', async () => {
+    const db = testEnv.authenticatedContext('learner').firestore();
+    const profile = doc(db, 'users/learner');
+    const access = { courseAccess: { development: true } };
+    const questions = doc(db, 'tests/t1/content/questions');
+    await assertSucceeds(getDocs(query(collection(db, 'tests'), where('status', '==', 'published'))));
+    await assertFails(getDoc(questions));
+    await assertFails(setDoc(profile, access));
+    await assertFails(setDoc(profile, { role: 'admin' }));
+    await assertSucceeds(setDoc(profile, { role: 'student' }));
+    await assertSucceeds(updateDoc(profile, { displayName: 'Имя' }));
+    for (const change of [access, { role: 'admin' }, { coAdmin: true }, { adminEditableCourses: ['development'] }]) {
+      await assertFails(updateDoc(profile, change));
+    }
+    const result = doc(db, 'testResults/attempt');
+    const data = { testId: 't1', userId: 'learner', totalQuestions: 3, score: 2, percentage: 67, completedAt: serverTimestamp() };
+    await assertFails(setDoc(result, data));
+    await assertSucceeds(updateDoc(doc(superCtx(), 'users/learner'), access));
+    await assertSucceeds(getDoc(questions));
+    await assertFails(setDoc(result, { ...data, percentage: 100 }));
+    await assertSucceeds(setDoc(result, data));
+    await assertFails(updateDoc(result, { score: 3 }));
+    await assertFails(deleteDoc(result));
+    await assertFails(getDoc(doc(ownerCtx(), 'testResults/attempt')));
+    await assertSucceeds(getDoc(doc(superCtx(), 'testResults/attempt')));
+    await assertSucceeds(updateDoc(doc(superCtx(), 'users/learner'), { courseAccess: {} }));
+    await assertFails(getDoc(questions));
+    await assertSucceeds(getDoc(result));
+  });
+
+  it('указатель на группу проверяется заново после смены курсов или исключения', async () => {
+    const db = testEnv.authenticatedContext('alice').firestore();
+    const group = doc(superCtx(), 'groups/g1');
+    const link = doc(db, 'users/alice/testCourseGroups/development');
+    const questions = doc(db, 'tests/t1/content/questions');
+    await assertFails(setDoc(link, { groupId: 'g1' }));
+    await assertSucceeds(updateDoc(group, { grantedCourses: ['development'] }));
+    await assertFails(setDoc(doc(testEnv.authenticatedContext('other').firestore(), 'users/other/testCourseGroups/development'), { groupId: 'g1' }));
+    await assertSucceeds(setDoc(link, { groupId: 'g1' }));
+    await assertSucceeds(getDoc(questions));
+    await assertSucceeds(updateDoc(group, { grantedCourses: [] }));
+    await assertFails(getDoc(questions));
+    await assertSucceeds(updateDoc(group, { grantedCourses: ['development'], memberIds: [] }));
+    await assertFails(getDoc(questions));
   });
 });
 
@@ -1952,6 +2040,7 @@ describe('testQuestionFeedback — архив комментариев к тес
     await testEnv.withSecurityRulesDisabled(async (c) => {
       const db = c.firestore();
       const test = { course: 'development', title: 'Тест', status: 'published' };
+      await setDoc(doc(db, 'users/student'), { courseAccess: { development: true } });
       await setDoc(doc(db, 'tests/quiz'), test);
       await setDoc(doc(db, 'tests/quiz/content/questions'), { questions: [question, modern] });
       await setDoc(doc(db, 'tests/old'), { ...test, questions: [question] });

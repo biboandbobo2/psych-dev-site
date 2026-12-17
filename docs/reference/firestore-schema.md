@@ -153,6 +153,12 @@ interface User {
 `getCourseStudents` (uid, имя, почта, аватар, `lastLoginAt`, `pendingRegistration`,
 `disabled`, у индивидуальных студентов — `featured` — и ничего больше). Update — владелец и супер-админ; delete — супер-админ.
 
+### `users/{userId}/testCourseGroups/{courseId}`
+
+Клиент сохраняет только `{ groupId: string }` для курса, открытого через группу. Записать указатель может сам участник. При записи и каждом обращении к закрытым вопросам правила по документу группы проверяют UID в `memberIds` и курс в `grantedCourses`. Указатель не выдаёт доступ самостоятельно. При смене группы клиент повторяет поиск после отказа в чтении. Личный доступ по `courseAccess` не требует указателя.
+
+При создании собственного профиля допускается базовая роль студента. Самостоятельно менять `role`, `coAdmin`, `courseAccess`, `adminEditableCourses` и `editableCourses` нельзя.
+
 ### `users/{userId}/private/settings`
 
 Приватные настройки пользователя. Сюда переехал BYOK-ключ Gemini из корневого
@@ -705,16 +711,9 @@ interface Topic {
 Актуальные типы: `src/types/tests.ts` (`TestSummary` — метаданные,
 `Test = TestSummary + questions`). Доступ к данным: `src/lib/tests.ts`.
 
-**Кто пишет:** админ курса теста — редактор в `/admin/content` (`TestEditorForm` →
-`src/lib/tests.ts`). Rules гейтят запись по полю `course`: `create` —
-`canEditCourse(request.resource.data.course)`, `update` — права **на старый и на
-новый** курс (перенос теста между курсами требует обоих), `delete` —
-`canEditCourse(resource.data.course)`. Документ без строкового `course`
-(легаси) пишет только super-admin. Курсы берутся из claim `editableCourses` —
-тот же список, которым UI ограничивает селектор курса (`useEditableCourses`).
+Изменять и удалять тест может его автор с правом редактирования курса либо суперадминистратор. При переносе проверяются оба курса. Поле `createdBy` неизменно. Старые записи без действующего автора сохраняются за суперадминистратором в редакторе. Новая зависимость должна вести к доступному для редактирования тесту того же курса.
 
-**Кто читает:** публично (`read: if true`) — тесты видны гостям на /tests и
-/tests-lesson.
+Вошедшие пользователи видят метаданные публикаций. Скрытые карточки доступны только тем, кто может их редактировать. Вопросы пишутся отдельно.
 
 ```typescript
 interface TestSummary {              // документ tests/{testId}
@@ -745,18 +744,14 @@ interface TestSummary {              // документ tests/{testId}
 }
 ```
 
-**Кто пишет:** админ курса **родительского** теста — в subdoc своего поля курса
-нет, поэтому rules читают `tests/{testId}.course` через `get()`. Родитель на
-момент записи всегда существует: клиент создаёт тест и только потом пишет
-вопросы, а при удалении сначала убирает вопросы и лишь затем сам тест
-(`src/lib/tests.ts`). Если родителя нет — писать может только super-admin.
+Для записи правила проверяют права по родительской карточке, в том числе через `getAfter()` при совместном создании. У публикации от 1 до 20 вопросов и фактический размер массива совпадает со счётчиком. Редактор удаляет вопросы вместе с карточкой. Отдельно удалить содержимое существующего теста нельзя.
 
-**Кто читает:** публично (`read: if true`).
+Читать вопросы можно при наличии права на редактирование либо при опубликованном статусе и доступе к курсу. Основанием служит личное разрешение, действующее членство в группе с выданным курсом или роль администратора.
 
 Как читается:
 
-- Списки — `getPublishedTests()` / `getAllTests()` → только `TestSummary`.
-- Прохождение/редактор — `getTestById()` → метаданные + subdoc параллельно.
+- Списки — `getPublishedTests()` / `getEditableTests()` → только `TestSummary`.
+- Прохождение/редактор — `getTestById()` → сначала метаданные, затем subdoc с проверкой доступа.
 - Поиск по контенту — `getPublishedTestsWithQuestions()` (дорогая, только для search drawers).
 - **Fallback:** документы старого формата с embedded `questions` в родителе
   читаются без subdoc (обратная совместимость на время миграции;
@@ -775,57 +770,26 @@ interface TestSummary {              // документ tests/{testId}
 - `answerOrder` перечисляет индексы исходных вариантов в порядке показа. `selectedIndex` указывает на выбранный вариант в исходном массиве или равен `null`, если студент ещё не ответил.
 - `text` содержит от 1 до 2000 символов, `createdAt` задаёт сервер, `reviewed` изначально равен `false`. Данные учётной записи не записываются.
 
-Создание доступно вошедшему пользователю. Чтение и изменение только `reviewed` разрешены через `canEditCourse(courseId)`. Клиент запрашивает записи по равенству `courseId`. Удаление запрещено. Архив не зависит от `testResults`.
+Создание доступно вошедшему пользователю с доступом к курсу. Чтение и изменение только `reviewed` разрешены через `canEditCourse(courseId)`. Клиент запрашивает записи по равенству `courseId`. Удаление запрещено. Архив не зависит от `testResults`.
 
 ### `testResults/{resultId}`
 
-Результаты прохождения тестов.
+Попытку читает владелец или суперадминистратор. Клиент создаёт запись от своего имени для опубликованного теста доступного курса. Правила сверяют число вопросов, диапазон баллов, округлённый процент и тип времени завершения. Изменение и удаление попыток через клиент закрыты. Существующие попытки остаются у владельца после отзыва доступа к курсу.
 
 ```typescript
 interface TestResult {
-  id: string;                     // Уникальный ID результата
-  userId: string;                 // ID пользователя
-  testId: string;                 // ID теста
-
-  score: number;                  // Количество правильных ответов
-  totalQuestions: number;         // Общее количество вопросов
-  passed: boolean;                // Пройден ли тест (score === totalQuestions)
-
-  answers: Answer[];              // Подробности ответов
-
-  // Метаданные
+  userId: string;
+  testId: string;
+  testTitle: string;
+  score: number;
+  totalQuestions: number;
+  percentage: number;
   completedAt: Timestamp;
-}
-
-interface Answer {
-  questionId: string;
-  selectedAnswerIndex: number;
-  isCorrect: boolean;
+  timeSpent: number;
 }
 ```
 
-**Правила доступа:**
-- Пользователь видит только свои результаты
-
-**Пример документа:**
-```json
-{
-  "id": "result_abc123",
-  "userId": "user_xyz789",
-  "testId": "test_erikson_stages",
-  "score": 8,
-  "totalQuestions": 10,
-  "passed": false,
-  "answers": [
-    {
-      "questionId": "q1",
-      "selectedAnswerIndex": 1,
-      "isCorrect": true
-    }
-  ],
-  "completedAt": "2026-01-08T16:45:00Z"
-}
-```
+Ответы по отдельным вопросам в обычной попытке не сохраняются.
 
 ---
 
@@ -1257,10 +1221,9 @@ interface PageVisitMonthDoc {
    - `periods`, `clinical-topics`, `general-topics`, `pages` — чтение для всех
    - Редактирование: только админы
 
-3. **Темы и тесты**
-   - Чтение: публичное (в т.ч. гости)
-   - Редактирование тем — любой админ; тестов — только админ курса теста
-     (`canEditCourse(course)`), см. секцию `tests/{testId}`
+3. **Тесты**
+   - Метаданные публикаций видны после входа. Для вопросов нужен доступ к курсу.
+   - Ведущему для изменения теста нужны авторство и права на курс. Подробности в разделе `tests/{testId}`.
 
 4. **Книги (RAG)**
    - `books` — чтение для всех, редактирование только админы
@@ -1277,7 +1240,7 @@ service cloud.firestore {
     // (BYOK-ключ) — только владелец
     match /users/{userId} {
       allow read: if isOwner(userId) || isSuperAdmin() || isCoAdmin();
-      allow update: if isOwner(userId) || isSuperAdmin();
+      // Запись профиля исключает самовыдачу ролей и доступа. См. firestore.rules.
 
       match /private/{docId} {
         allow read, write: if isOwner(userId);
@@ -1296,33 +1259,8 @@ service cloud.firestore {
       allow write: if isAdmin();
     }
 
-    // Тесты доступны для чтения всем (в т.ч. гостям),
-    // редактирование — только админ курса теста.
-    // Упрощённо: точный текст — в firestore.rules (там курс читается через
-    // helper courseOf() с data.get('course','') и проверкой is string, чтобы
-    // документ без строкового course не ронял вычисление, а падал в '' —
-    // тогда его пишет только super-admin).
-    match /tests/{testId} {
-      allow read: if true;
-      allow create: if canEditCourse(courseOf(request.resource.data));
-      allow update: if canEditCourse(courseOf(resource.data)) &&
-        canEditCourse(courseOf(request.resource.data));
-      allow delete: if canEditCourse(courseOf(resource.data));
-
-      // Вопросы теста — по курсу родительского документа
-      match /content/{contentId} {
-        allow read: if true;
-        allow write: if isSuperAdmin() || canEditCourse(
-          get(/databases/$(database)/documents/tests/$(testId)).data.course
-        );
-      }
-    }
-
-    // Результаты тестов приватные
-    match /testResults/{resultId} {
-      allow read, write: if request.auth != null
-        && request.auth.uid == resource.data.userId;
-    }
+    // tests, content/questions, testResults и testCourseGroups описаны выше.
+    // Исполняемые условия и проверка связей документов находятся в firestore.rules.
 
     // Таймлайны приватные
     match /timelines/{userId} {

@@ -1,16 +1,9 @@
-import { useState, useCallback } from 'react';
+import { useState, useCallback, useRef } from 'react';
 import { useAuth } from '../../../../auth/AuthProvider';
-import {
-  createTest,
-  updateTest,
-  updateTestQuestions,
-  publishTest,
-  unpublishTest,
-  isTestTitleUnique,
-} from '../../../../lib/tests';
-import type { TestQuestion, TestAppearance, TestRubric, CourseType } from '../../../../types/tests';
-import { MIN_QUESTION_ANSWERS } from '../../../../types/tests';
-import { debugLog, debugError } from '../../../../lib/debug';
+import { unpublishTest, isTestTitleUnique } from '../../../../lib/tests';
+import { saveTestEdit, TestSaveError, validateTestEdit } from '../../../../lib/testEditorPersistence';
+import type { Test, TestSummary, TestQuestion, TestAppearance, TestRubric, CourseType } from '../../../../types/tests';
+import { debugError } from '../../../../lib/debug';
 
 interface FormData {
   title: string;
@@ -33,6 +26,8 @@ interface PrerequisiteData {
 
 interface UseTestSaveOptions {
   testId: string | null;
+  original: Test | null;
+  existingTests: TestSummary[];
   formData: FormData;
   prerequisiteData: PrerequisiteData;
   buildAppearancePayload: () => TestAppearance;
@@ -40,301 +35,86 @@ interface UseTestSaveOptions {
 }
 
 export function useTestSave({
-  testId,
+  testId, original, existingTests,
   formData,
   prerequisiteData,
   buildAppearancePayload,
   onSaved,
 }: UseTestSaveOptions) {
-  const { user } = useAuth();
+  const { user, isSuperAdmin } = useAuth();
   const [saving, setSaving] = useState(false);
+  const busy = useRef(false);
+  const child = testId ? existingTests.find(test => test.prerequisiteTestId === testId) : undefined;
 
-  // Validation for publish
-  const validateForPublish = useCallback((): boolean => {
-    const { title, questions, questionCountError } = formData;
-    const { isNextLevel, prerequisiteTestId, previousTestError, thresholdError, requiredPercentage } = prerequisiteData;
-
-    if (!title.trim()) {
-      alert('Введите название теста');
-      return false;
+  const save = useCallback(async (publish: boolean) => {
+    if (busy.current) return;
+    if (!user) return alert('Необходима авторизация');
+    if (testId && original?.id !== testId) return alert('Дождитесь загрузки теста');
+    const { title, course, rubric, questions, questionCount, questionCountError } = formData;
+    const { isNextLevel, prerequisiteTestId, requiredPercentage, previousTestError,
+      thresholdError, canAttachPrerequisite } = prerequisiteData;
+    if (questionCountError || questionCount !== questions.length) {
+      return alert(questionCountError || 'Проверьте количество вопросов.');
     }
-
-    if (questions.length === 0) {
-      alert('Добавьте хотя бы один вопрос');
-      return false;
-    }
-
-    for (let i = 0; i < questions.length; i++) {
-      const q = questions[i];
-      if (!q.questionText.trim()) {
-        alert(`Вопрос ${i + 1}: заполните текст вопроса`);
-        return false;
-      }
-      const filledAnswers = q.answers.filter((answer) => answer.text.trim().length > 0);
-      if (filledAnswers.length < MIN_QUESTION_ANSWERS) {
-        alert(
-          `Вопрос ${i + 1}: заполните минимум ${MIN_QUESTION_ANSWERS} варианта ответа`
-        );
-        return false;
-      }
-      const correctAnswer = q.answers.find((answer) => answer.id === q.correctAnswerId);
-      if (!correctAnswer || correctAnswer.text.trim().length === 0) {
-        alert(`Вопрос ${i + 1}: выберите правильный ответ`);
-        return false;
-      }
-    }
-
-    if (questionCountError) {
-      alert(questionCountError);
-      return false;
-    }
-
+    if (child && original?.course !== course) return alert('Сначала отвяжите следующий тест «' + child.title + '».');
     if (isNextLevel) {
-      if (!prerequisiteTestId) {
-        alert('Выберите тест, после которого открывается этот уровень.');
-        return false;
+      if (!prerequisiteTestId || previousTestError) return alert(previousTestError || 'Выберите предыдущий тест.');
+      const previous = existingTests.find(test => test.id === prerequisiteTestId);
+      if (!previous || previous.course !== course) return alert('Выберите предыдущий тест из этого курса.');
+      if ((publish || original?.status === 'published') && previous.status !== 'published') {
+        return alert('Сначала опубликуйте предыдущий тест «' + previous.title + '».');
       }
-      if (previousTestError) {
-        alert(previousTestError);
-        return false;
+      if (thresholdError || !Number.isFinite(requiredPercentage) || requiredPercentage < 0 || requiredPercentage > 100) {
+        return alert('Укажите порог прохождения от 0 до 100%.');
       }
-      if (
-        thresholdError ||
-        Number.isNaN(requiredPercentage) ||
-        requiredPercentage < 0 ||
-        requiredPercentage > 100
-      ) {
-        alert('Укажите порог прохождения от 0 до 100%.');
-        return false;
-      }
+      if (!canAttachPrerequisite(prerequisiteTestId)) return alert('Проверьте цепочку. Допустимо до трёх уровней без повторов.');
     }
-
-    return true;
-  }, [formData, prerequisiteData]);
-
-  // Save as draft
-  const handleSaveDraft = useCallback(async () => {
-    if (!user) {
-      alert('Необходима авторизация');
-      return;
-    }
-
-    const { title, course, rubric, questions, questionCountError, currentStatus } = formData;
-    const { isNextLevel, prerequisiteTestId, requiredPercentage, previousTestError, thresholdError, canAttachPrerequisite } = prerequisiteData;
-
-    if (!title.trim()) {
-      alert('Введите название теста');
-      return;
-    }
-
-    if (questionCountError) {
-      alert(questionCountError);
-      return;
-    }
-
-    // Check title uniqueness
-    const isUnique = await isTestTitleUnique(title.trim(), testId || undefined);
-    if (!isUnique) {
-      alert('Тест с таким названием уже существует. Пожалуйста, выберите другое название.');
-      return;
-    }
-
-    if (isNextLevel) {
-      if (!prerequisiteTestId) {
-        alert('Выберите тест, после которого открывается этот уровень.');
-        return;
-      }
-      if (previousTestError) {
-        alert(previousTestError);
-        return;
-      }
-      if (
-        thresholdError ||
-        Number.isNaN(requiredPercentage) ||
-        requiredPercentage < 0 ||
-        requiredPercentage > 100
-      ) {
-        alert('Укажите порог прохождения от 0 до 100%.');
-        return;
-      }
-    }
-
-    if (isNextLevel && !canAttachPrerequisite(prerequisiteTestId)) {
-      alert('Пока можно связать не больше трёх уровней в цепочке тестов.');
-      return;
-    }
-
+    busy.current = true;
+    setSaving(true);
     try {
-      setSaving(true);
-      const appearancePayload = buildAppearancePayload();
-
-      if (testId) {
-        // Update existing test
-        await updateTest(testId, {
-          title: title.trim(),
-          course,
-          rubric,
-          prerequisiteTestId: isNextLevel ? prerequisiteTestId : undefined,
-          questionCount: questions.length,
-          requiredPercentage: isNextLevel ? requiredPercentage : undefined,
-          appearance: appearancePayload,
-        });
-        await updateTestQuestions(testId, questions);
-      } else {
-        // Create new test
-        const newTestId = await createTest(
-          {
-            title: title.trim(),
-            course,
-            rubric,
-            prerequisiteTestId: isNextLevel ? prerequisiteTestId : undefined,
-            questionCount: questions.length,
-            status: 'draft',
-            requiredPercentage: isNextLevel ? requiredPercentage : undefined,
-            appearance: appearancePayload,
-            createdBy: user.uid,
-          },
-          user.uid
-        );
-        await updateTestQuestions(newTestId, questions);
+      const status = publish ? 'published' : original?.status ?? 'draft';
+      const edit = {
+        title, course, rubric, questions, status, appearance: buildAppearancePayload(),
+        prerequisiteTestId: isNextLevel ? prerequisiteTestId : undefined,
+        requiredPercentage: isNextLevel ? requiredPercentage : undefined,
+      };
+      validateTestEdit(edit);
+      if (!await isTestTitleUnique(title, testId ?? undefined, course, isSuperAdmin ? undefined : user.uid)) {
+        return alert('Тест с таким названием уже существует. Выберите другое название.');
       }
-
-      const message = currentStatus === 'draft' ? 'Тест сохранён как черновик' : 'Изменения сохранены';
-      debugLog(`✅ ${message}, возвращаемся к списку`);
-      alert(message);
+      await saveTestEdit(user.uid, edit, original);
+      alert(publish ? 'Тест опубликован!' : status === 'draft' ? 'Тест сохранён как черновик' : 'Изменения сохранены');
       onSaved();
     } catch (error) {
       debugError('Ошибка сохранения:', error);
-      alert('Не удалось сохранить тест');
+      alert(error instanceof TestSaveError ? error.message : 'Не удалось сохранить тест. Правки остались в форме.');
     } finally {
+      busy.current = false;
       setSaving(false);
     }
-  }, [user, testId, formData, prerequisiteData, buildAppearancePayload, onSaved]);
+  }, [user, isSuperAdmin, testId, original, existingTests, child, formData, prerequisiteData, buildAppearancePayload, onSaved]);
 
-  // Unpublish
   const handleUnpublish = useCallback(async () => {
-    if (!testId) {
-      alert('Невозможно снять с публикации несохранённый тест');
-      return;
-    }
-
-    if (!confirm('Снять тест с публикации? Студенты больше не смогут его проходить.')) {
-      return;
-    }
-
+    if (busy.current || !testId || original?.id !== testId) return;
+    if (child?.status === 'published') return alert('Сначала снимите с публикации или отвяжите тест «' + child.title + '».');
+    if (!confirm('Снять тест с публикации? Студенты больше не смогут его проходить.')) return;
     try {
+      busy.current = true;
       setSaving(true);
-      await unpublishTest(testId);
+      await unpublishTest(testId, original.updatedAt);
       alert('Тест снят с публикации');
       onSaved();
     } catch (error) {
       debugError('Ошибка снятия с публикации:', error);
       alert('Не удалось снять тест с публикации');
     } finally {
+      busy.current = false;
       setSaving(false);
     }
-  }, [testId, onSaved]);
-
-  // Publish
-  const handlePublish = useCallback(async () => {
-    if (!validateForPublish()) return;
-    if (!user) {
-      alert('Необходима авторизация');
-      return;
-    }
-
-    const { title, course, rubric, questions, questionCountError } = formData;
-    const { isNextLevel, prerequisiteTestId, requiredPercentage, previousTestError, thresholdError, canAttachPrerequisite } = prerequisiteData;
-
-    if (questionCountError) {
-      alert(questionCountError);
-      return;
-    }
-
-    // Check title uniqueness
-    const isUnique = await isTestTitleUnique(title.trim(), testId || undefined);
-    if (!isUnique) {
-      alert('Тест с таким названием уже существует. Пожалуйста, выберите другое название.');
-      return;
-    }
-
-    if (isNextLevel) {
-      if (!prerequisiteTestId) {
-        alert('Выберите тест, после которого открывается этот уровень.');
-        return;
-      }
-      if (previousTestError) {
-        alert(previousTestError);
-        return;
-      }
-      if (
-        thresholdError ||
-        Number.isNaN(requiredPercentage) ||
-        requiredPercentage < 0 ||
-        requiredPercentage > 100
-      ) {
-        alert('Укажите порог прохождения от 0 до 100%.');
-        return;
-      }
-    }
-
-    if (isNextLevel && !canAttachPrerequisite(prerequisiteTestId)) {
-      alert('Пока можно связать не больше трёх уровней в цепочке тестов.');
-      return;
-    }
-
-    try {
-      setSaving(true);
-      const appearancePayload = buildAppearancePayload();
-
-      if (testId) {
-        // Update and publish
-        await updateTest(testId, {
-          title: title.trim(),
-          course,
-          rubric,
-          prerequisiteTestId: isNextLevel ? prerequisiteTestId : undefined,
-          questionCount: questions.length,
-          requiredPercentage: isNextLevel ? requiredPercentage : undefined,
-          appearance: appearancePayload,
-        });
-        await updateTestQuestions(testId, questions);
-        await publishTest(testId);
-      } else {
-        // Create and publish immediately
-        const newTestId = await createTest(
-          {
-            title: title.trim(),
-            course,
-            rubric,
-            prerequisiteTestId: isNextLevel ? prerequisiteTestId : undefined,
-            questionCount: questions.length,
-            status: 'published',
-            requiredPercentage: isNextLevel ? requiredPercentage : undefined,
-            appearance: appearancePayload,
-            createdBy: user.uid,
-          },
-          user.uid
-        );
-        await updateTestQuestions(newTestId, questions);
-      }
-
-      alert('Тест опубликован!');
-      onSaved();
-    } catch (error) {
-      debugError('Ошибка публикации:', error);
-      alert('Не удалось опубликовать тест');
-    } finally {
-      setSaving(false);
-    }
-  }, [user, testId, formData, prerequisiteData, buildAppearancePayload, onSaved, validateForPublish]);
+  }, [testId, original, child, onSaved]);
 
   return {
     saving,
-    handlers: {
-      handleSaveDraft,
-      handlePublish,
-      handleUnpublish,
-    },
+    handlers: { handleSaveDraft: () => save(false), handlePublish: () => save(true), handleUnpublish },
   };
 }

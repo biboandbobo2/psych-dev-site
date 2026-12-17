@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import type { TestSummary } from '../../../types/tests';
+import { useCourseAccessChecker } from '../../../stores/useAuthStore';
 import { getPublishedTests } from '../../../lib/tests';
 import { debugError } from '../../../lib/debug';
 
@@ -16,14 +17,15 @@ async function loadPublishedTests(): Promise<TestSummary[]> {
   return publishedTestsPromise;
 }
 
-export function usePeriodTests(periodId?: string) {
+export function usePeriodTests(periodId: string | undefined, course: string) {
+  const allowed = useCourseAccessChecker()(course);
   const [tests, setTests] = useState<TestSummary[]>([]);
   const [loading, setLoading] = useState(false);
 
   useEffect(() => {
     let cancelled = false;
 
-    if (!periodId) {
+    if (!periodId || !allowed) {
       setTests([]);
       setLoading(false);
       return () => {
@@ -31,7 +33,8 @@ export function usePeriodTests(periodId?: string) {
       };
     }
 
-    const cached = testsCache.get(periodId);
+    const key = JSON.stringify([course, periodId]);
+    const cached = testsCache.get(key);
     if (cached) {
       setTests(cached);
       setLoading(false);
@@ -45,8 +48,8 @@ export function usePeriodTests(periodId?: string) {
         setLoading(true);
         const allTests = await loadPublishedTests();
         if (cancelled) return;
-        const filtered = allTests.filter((test) => test.rubric === periodId);
-        testsCache.set(periodId, filtered);
+        const filtered = allTests.filter((test) => test.rubric === periodId && test.course === course);
+        testsCache.set(key, filtered);
         setTests(filtered);
       } catch (error) {
         if (!cancelled) {
@@ -65,7 +68,7 @@ export function usePeriodTests(periodId?: string) {
     return () => {
       cancelled = true;
     };
-  }, [periodId]);
+  }, [periodId, course, allowed]);
 
-  return { tests, loading };
+  return { tests: allowed ? tests.filter(t => t.course === course && t.rubric === periodId) : [], loading };
 }

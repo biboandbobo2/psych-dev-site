@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useSearchParams } from 'react-router-dom';
+import { useAuth } from '../auth/AuthProvider';
 import type { TestStatus, TestRubric, CourseType } from '../types/tests';
 import { AGE_RANGE_LABELS } from '../types/notes';
 import { ROUTE_BY_PERIOD } from '../routes';
@@ -65,27 +66,33 @@ function getRubricLabel(rubric: TestRubric): string {
 }
 
 export function TestEditorModal({ onClose, defaultCourse = 'development' }: TestEditorModalProps) {
+  const { user, isSuperAdmin } = useAuth();
+  if (!user) return null;
+
+  // При смене курса или пользователя закрываем форму и очищаем импорт и подтверждения.
+  return (
+    <TestEditorModalContent
+      key={JSON.stringify([defaultCourse, user.uid, isSuperAdmin])}
+      onClose={onClose}
+      defaultCourse={defaultCourse}
+    />
+  );
+}
+
+function TestEditorModalContent({ onClose, defaultCourse }: Required<TestEditorModalProps>) {
   const [selectedTestId, setSelectedTestId] = useState<string | null>(null);
   const [searchParams, setSearchParams] = useSearchParams();
   const [feedback, setFeedback] = useState<FeedbackState | null>(null);
 
   // Use custom hooks
-  const testsList = useTestsList();
+  const testsList = useTestsList(defaultCourse);
   const filtersHook = useTestsFilters({ searchParams, setSearchParams });
   const importExport = useTestImportExport();
   const deleteHook = useTestDelete(() => {
     testsList.refreshTests();
   });
 
-  // Filter tests by course
-  const testsForCourse = useMemo(
-    () =>
-      testsList.tests.filter((test) => {
-        const testCourse = test.course || 'development';
-        return testCourse === defaultCourse;
-      }),
-    [testsList.tests, defaultCourse]
-  );
+  const testsForCourse = testsList.tests;
 
   // Transform tests to list items
   const testItems: TestListItem[] = useMemo(
@@ -161,7 +168,7 @@ export function TestEditorModal({ onClose, defaultCourse = 'development' }: Test
           return false;
         }
 
-        if (filtersHook.filters.hasNextLevel && !item.prerequisiteTestId) {
+        if (filtersHook.filters.hasNextLevel && !testItems.some(other => other.prerequisiteTestId === item.id)) {
           return false;
         }
 
@@ -193,7 +200,7 @@ export function TestEditorModal({ onClose, defaultCourse = 'development' }: Test
   };
 
   const handleSelectTest = (testId: string) => {
-    setSelectedTestId(testId);
+    if (testsForCourse.some((test) => test.id === testId)) setSelectedTestId(testId);
   };
 
   const handleBackToList = () => {
@@ -215,7 +222,7 @@ export function TestEditorModal({ onClose, defaultCourse = 'development' }: Test
   };
 
   // Render test editor form
-  if (selectedTestId) {
+  if (selectedTestId && (selectedTestId === 'new' || testsForCourse.some((test) => test.id === selectedTestId))) {
     return createPortal(
       <div className="fixed inset-0 z-[9999] flex items-center justify-center bg-black/50 p-4">
         <div className="max-h-[90vh] w-full max-w-4xl rounded-lg bg-white shadow-2xl flex flex-col overflow-hidden">
@@ -299,7 +306,17 @@ export function TestEditorModal({ onClose, defaultCourse = 'development' }: Test
               loading={testsList.loading}
               error={testsList.error}
               onSelectTest={handleSelectTest}
-              onDeleteTest={deleteHook.handleRequestDelete}
+              onDeleteTest={(test) => {
+                const target = testsForCourse.find(candidate => candidate.id === test.id);
+                if (target) {
+                  const child = testsForCourse.find(other => other.prerequisiteTestId === test.id);
+                  if (child) {
+                    setFeedback({ type: 'error', message: 'Сначала отвяжите следующий тест «' + child.title + '».' });
+                    return;
+                  }
+                  deleteHook.handleRequestDelete(target);
+                }
+              }}
               onRetry={testsList.refreshTests}
             />
           </div>

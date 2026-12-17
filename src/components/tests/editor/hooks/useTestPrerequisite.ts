@@ -120,44 +120,27 @@ export function useTestPrerequisite({ existingTests, testId }: UseTestPrerequisi
     }
   }, [isNextLevel, prerequisiteTestId, testOptions]);
 
-  // Build chain from root
-  const buildChainFromRoot = useCallback((startId: string, tests: TestSummary[]): TestSummary[] => {
-    if (!startId) return [];
-    const map = new Map(tests.map((t) => [t.id, t]));
-    let current = map.get(startId);
-    if (!current) return [];
-
-    // Move up to root
-    const visited = new Set<string>();
-    while (current?.prerequisiteTestId && map.has(current.prerequisiteTestId) && !visited.has(current.prerequisiteTestId)) {
-      visited.add(current.prerequisiteTestId);
-      current = map.get(current.prerequisiteTestId)!;
-    }
-
-    const chain: TestSummary[] = [];
-    visited.clear();
-    let node: TestSummary | undefined = current;
-
-    while (node && !visited.has(node.id) && chain.length < 3) {
-      chain.push(node);
-      visited.add(node.id);
-
-      const successors = tests.filter((t) => t.prerequisiteTestId === node!.id && !visited.has(t.id));
-      if (successors.length === 0) {
-        break;
-      }
-      node = successors[0];
-    }
-
-    return chain;
-  }, []);
-
-  // Check if can attach prerequisite
+  // При переносе учитываем и предков новой базы, и следующие уровни текущего теста.
   const canAttachPrerequisite = useCallback((targetId?: string) => {
     if (!targetId) return true;
-    const targetChain = buildChainFromRoot(targetId, testsForChain);
-    return targetChain.length < 3;
-  }, [buildChainFromRoot, testsForChain]);
+    if (!testsForChain.some(t => t.id === targetId)) return false;
+    const visited = new Set([testId ?? '']);
+    let cursor: string | undefined = targetId;
+    while (cursor) {
+      if (visited.has(cursor) || visited.size >= 3) return false;
+      visited.add(cursor);
+      cursor = existingTests.find(t => t.id === cursor)?.prerequisiteTestId;
+    }
+    cursor = testId ?? undefined;
+    while (cursor) {
+      const next = existingTests.find(t => t.prerequisiteTestId === cursor);
+      if (!next) break;
+      if (visited.has(next.id) || visited.size >= 3) return false;
+      visited.add(next.id);
+      cursor = next.id;
+    }
+    return true;
+  }, [testId, existingTests, testsForChain]);
 
   // Handlers
   const handleThresholdInputChange = useCallback((value: string) => {

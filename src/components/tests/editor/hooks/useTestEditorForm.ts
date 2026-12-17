@@ -44,11 +44,16 @@ export function useTestEditorForm({ testId, importedData, defaultCourse = 'devel
   const [questionCountError, setQuestionCountError] = useState<string | null>(null);
 
   // Loading state
-  const [loading, setLoading] = useState(false);
+  const [loading, setLoading] = useState(Boolean(testId));
+  const [original, setOriginal] = useState<Test | null>(null);
 
   // Apply question count with normalization
   const applyQuestionCount = useCallback((target: number) => {
     const normalized = Math.max(1, Math.min(20, Math.floor(target)));
+    if (normalized < questions.length) {
+      setQuestionCountError('Удалите лишние вопросы вручную с подтверждением.');
+      return;
+    }
     setQuestionCount(normalized);
     setQuestionCountInput(String(normalized));
     setQuestionCountError(null);
@@ -60,12 +65,9 @@ export function useTestEditorForm({ testId, importedData, defaultCourse = 'devel
         );
         return [...prev, ...additionalQuestions];
       }
-      if (normalized < prev.length) {
-        return prev.slice(0, normalized);
-      }
       return prev;
     });
-  }, []);
+  }, [questions.length]);
 
   // Question count input handler
   const handleQuestionCountInputChange = useCallback((value: string) => {
@@ -95,6 +97,7 @@ export function useTestEditorForm({ testId, importedData, defaultCourse = 'devel
   }, [questions]);
 
   const handleQuestionDelete = useCallback((index: number) => {
+    if (!window.confirm(`Удалить вопрос ${index + 1} со всем содержимым?`)) return;
     const newQuestions = questions.filter((_, i) => i !== index);
     setQuestions(newQuestions);
     setQuestionCount(newQuestions.length);
@@ -168,13 +171,17 @@ export function useTestEditorForm({ testId, importedData, defaultCourse = 'devel
 
   // Load existing test
   useEffect(() => {
+    setOriginal(null);
     if (!testId) return;
+    let active = true;
 
     const loadTest = async () => {
       try {
         setLoading(true);
         const test = await getTestById(testId);
+        if (!active) return;
         if (test) {
+          setOriginal(test);
           setTitle(test.title);
           setCourse(test.course || 'development');
           setRubric(test.rubric);
@@ -185,14 +192,16 @@ export function useTestEditorForm({ testId, importedData, defaultCourse = 'devel
           setCurrentStatus(test.status);
         }
       } catch (error) {
+        if (!active) return;
         debugError('Ошибка загрузки теста:', error);
         alert('Не удалось загрузить тест');
       } finally {
-        setLoading(false);
+        if (active) setLoading(false);
       }
     };
 
     loadTest();
+    return () => { active = false; };
   }, [testId]);
 
   // Load imported data
@@ -244,6 +253,7 @@ export function useTestEditorForm({ testId, importedData, defaultCourse = 'devel
       questionHint,
     },
     loading,
+    original,
     // Setters
     setters: {
       setTitle,

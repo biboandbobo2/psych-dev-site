@@ -1,7 +1,6 @@
 import { useEffect, useMemo } from 'react';
 import type { Test, TestSummary, TestQuestion, CourseType } from '../types/tests';
 import { THEME_PRESETS } from '../constants/themePresets';
-import { debugError } from '../lib/debug';
 import { TestQuestionsManager } from './tests/editor/TestQuestionsManager';
 import { TestBasicMetadata } from './tests/editor/TestBasicMetadata';
 import { TestPrerequisiteConfig } from './tests/editor/TestPrerequisiteConfig';
@@ -65,6 +64,8 @@ export function TestEditorForm({ testId, onClose, onSaved, existingTests, import
 
   const saveHook = useTestSave({
     testId,
+    original: formHook.original,
+    existingTests,
     formData: {
       title: formHook.form.title,
       course: formHook.form.course,
@@ -86,50 +87,19 @@ export function TestEditorForm({ testId, onClose, onSaved, existingTests, import
     onSaved,
   });
 
-  // Load theme and prerequisite data when test is loaded
+  // Вопросы, оформление и зависимость должны относиться к одной версии.
   useEffect(() => {
-    if (testId && !formHook.loading) {
-      // Theme data will be loaded through the effect in useTestEditorForm
-      // and then set via setAppearanceFromTest when test.appearance is available
-    }
-  }, [testId, formHook.loading]);
-
-  // Set theme appearance from loaded test
-  useEffect(() => {
-    const loadTestAppearance = async () => {
-      if (!testId) {
-        themeHook.handlers.setAppearanceFromTest(undefined);
-        prerequisiteHook.setters.setIsNextLevel(false);
-        return;
-      }
-
-      try {
-        const { getTestById } = await import('../lib/tests');
-        const test = await getTestById(testId);
-        if (test) {
-          themeHook.handlers.setAppearanceFromTest(test.appearance);
-
-          // Set prerequisite data
-          prerequisiteHook.setters.setIsNextLevel(Boolean(test.prerequisiteTestId));
-          if (test.prerequisiteTestId) {
-            prerequisiteHook.setters.setPrerequisiteTestId(test.prerequisiteTestId);
-            prerequisiteHook.setters.setPreviousTestIdInput(test.prerequisiteTestId);
-          }
-          if (test.requiredPercentage !== undefined) {
-            prerequisiteHook.setters.setRequiredPercentage(test.requiredPercentage);
-            prerequisiteHook.setters.setThresholdInput(String(test.requiredPercentage));
-          }
-        }
-      } catch (error) {
-        debugError('Error loading test appearance:', error);
-      }
-    };
-
-    loadTestAppearance();
-    // setters/handlers — нестабильные объекты из хуков: полные deps перезапускали бы загрузку
-    // каждый рендер и затирали правки пользователя
+    const test = formHook.original;
+    if (!test || test.id !== testId) return;
+    themeHook.handlers.setAppearanceFromTest(test.appearance);
+    prerequisiteHook.setters.setIsNextLevel(Boolean(test.prerequisiteTestId));
+    prerequisiteHook.setters.setPrerequisiteTestId(test.prerequisiteTestId);
+    prerequisiteHook.setters.setPreviousTestIdInput(test.prerequisiteTestId ?? '');
+    prerequisiteHook.setters.setRequiredPercentage(test.requiredPercentage ?? 70);
+    prerequisiteHook.setters.setThresholdInput(String(test.requiredPercentage ?? 70));
+    // Объекты setters пересоздаются при вводе. Инициализируем только при загрузке.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [testId]);
+  }, [testId, formHook.original]);
 
   // Load theme and prerequisite from imported data
   useEffect(() => {
@@ -161,6 +131,10 @@ export function TestEditorForm({ testId, onClose, onSaved, existingTests, import
         <div className="text-gray-600">Загрузка...</div>
       </div>
     );
+  }
+
+  if (testId && formHook.original?.id !== testId) {
+    return <div role="alert">Тест не загружен. <button onClick={onClose}>Вернуться к списку</button></div>;
   }
 
   return (
