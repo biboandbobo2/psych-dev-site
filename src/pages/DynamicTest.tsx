@@ -1,3 +1,4 @@
+import { QuestionFeedbackForm } from '../components/tests/QuestionFeedbackForm';
 import { useState, useEffect, useMemo, type CSSProperties } from 'react';
 import { Link, useParams, useNavigate } from 'react-router-dom';
 import { useAuth } from '../auth/AuthProvider';
@@ -270,6 +271,15 @@ export default function DynamicTest() {
       effectiveRevealPolicy={answerValidation.effectiveRevealPolicy}
       canShowPostTestAnswerNote={isFirstLevelTest(test)}
       attemptCount={answerValidation.attemptCount}
+      feedback={
+        <QuestionFeedbackForm
+          key={`${test.id}:${testProgress.currentQuestionIndex}`}
+          test={test}
+          questionIndex={testProgress.currentQuestionIndex}
+          displayedAnswers={displayedAnswers}
+          selectedAnswer={answerValidation.selectedAnswer}
+        />
+      }
       onAnswer={answerValidation.handleAnswer}
       onNext={questionNavigation.handleNext}
       onRetry={answerValidation.retryAnswer}

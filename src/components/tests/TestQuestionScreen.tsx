@@ -1,4 +1,4 @@
-import { type CSSProperties } from 'react';
+import { type CSSProperties, type ReactNode } from 'react';
 import type { TestQuestion, QuestionAnswer, TestAppearance, RevealPolicy } from '../../types/tests';
 import { getYouTubeEmbedUrl } from '../../utils/mediaUpload';
 import { hexToRgba } from '../../utils/testAppearance';
@@ -26,6 +26,7 @@ interface TestQuestionScreenProps {
   onAnswer: (answerId: string) => void;
   onNext: () => void;
   onRetry: () => void;
+  feedback?: ReactNode;
 }
 
 function renderQuestionHeading(text: string) {
@@ -86,6 +87,7 @@ export function TestQuestionScreen({
   onAnswer,
   onNext,
   onRetry,
+  feedback,
 }: TestQuestionScreenProps) {
   const canRetry = !shouldRevealCorrectAnswer &&
     answerState === 'incorrect' &&
@@ -305,8 +307,13 @@ export function TestQuestionScreen({
                   </div>
                 </div>
               </div>
+            </div>
+          )}
 
-              {/* Кнопка для повторной попытки или следующего вопроса */}
+          {feedback}
+
+          {showExplanation && (
+            <div>
               {canRetry ? (
                 <button
                   onClick={onRetry}

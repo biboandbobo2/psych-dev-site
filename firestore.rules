@@ -511,6 +511,48 @@ service cloud.firestore {
       }
     }
 
+    // Отзывы к вопросам. Снимок сверяется с опубликованным тестом.
+    // Данные профиля в архив не попадают, читать его могут редакторы курса.
+    match /testQuestionFeedback/{feedbackId} {
+      function matchesTest(d) {
+        let test = get(/databases/$(database)/documents/tests/$(d.testId)).data;
+        let content = /databases/$(database)/documents/tests/$(d.testId)/content/questions;
+        let questions = exists(content) ? get(content).data.questions : test.questions;
+        return test.status == 'published'
+          && d.courseId == test.get('course', 'development')
+          && d.testTitle == test.title
+          && d.questionIndex is int && d.questionIndex >= 0
+          && d.questionIndex < questions.size()
+          && d.question == questions[d.questionIndex];
+      }
+
+      function validOrder(d) {
+        let answers = d.question.get('answers', []);
+        let count = answers.size() >= 2 ? answers.size() : d.question.get('options', []).size();
+        let indices = [0, 1, 2, 3, 4, 5, 6, 7];
+        return d.answerOrder is list && d.answerOrder.size() == (count > 8 ? 8 : (count < 2 ? 2 : count))
+          && d.answerOrder.hasOnly(indices[0:d.answerOrder.size()])
+          && d.answerOrder.toSet().size() == d.answerOrder.size()
+          && (d.selectedIndex == null || (d.selectedIndex is int && d.selectedIndex in d.answerOrder));
+      }
+
+      function validFeedback(d) {
+        return d.keys().hasOnly(['testId', 'courseId', 'testTitle', 'questionIndex',
+            'question', 'answerOrder', 'selectedIndex', 'text', 'createdAt', 'reviewed'])
+          && d.testId is string && d.testId.matches('[^/]{1,256}')
+          && d.text is string && d.text.size() <= 2000 && d.text.matches('(?s).*[^\\s].*')
+          && d.createdAt == request.time && d.reviewed == false
+          && matchesTest(d) && validOrder(d);
+      }
+
+      allow create: if isAuthenticated() && validFeedback(request.resource.data);
+      allow read: if canEditCourse(resource.data.courseId);
+      allow update: if canEditCourse(resource.data.courseId)
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['reviewed'])
+        && request.resource.data.reviewed is bool;
+      allow delete: if false;
+    }
+
     // Тесты курса (динамические тесты в /tests и /tests-lesson).
     // Чтение публичное — раньше работало через catch-all с `allow read: if true`.
     // Запись гейтится курсом теста (AC-1, 2026-08-29): админ пишет только

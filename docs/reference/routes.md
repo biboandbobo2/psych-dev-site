@@ -234,6 +234,7 @@
 
 | Маршрут | Компонент | Роль | Описание | Lazy |
 |---------|-----------|------|----------|------|
+| `/admin/questions?course=:courseId&tab=tests` | `AdminLectureQuestions` | Редактор курса / Super Admin | Архив комментариев к вопросам тестов. Без `tab=tests` открываются вопросы к занятиям | ✅ |
 | `/admin/topics` | `AdminTopics` | Admin | Управление темами для заметок | ✅ |
 | `/admin/books` | `AdminBooks` | Admin | Управление книгами для RAG-поиска | ✅ |
 | `/admin/announcements` | `AdminAnnouncements` | Admin | События/объявления (calendar-style UX); посещаемость Zoom выбранной группы для её назначенного админа/super-admin | ✅ |

@@ -1930,3 +1930,76 @@ describe('zoomAttendanceGroups: сырые данные посещаемости
     await assertFails(deleteDoc(session));
   });
 });
+
+describe('testQuestionFeedback — архив комментариев к тестам', () => {
+  const question = { id: 'q1', questionText: 'Вопрос', options: ['Да', 'Нет'], correctOptionIndex: 1 };
+  const modern = {
+    id: 'modern', questionText: 'Вопрос с вариантами', correctAnswerId: 'b',
+    answers: [{ id: 'a', text: 'Один' }, { id: 'b', text: 'Два' }, { id: 'c', text: 'Три' }],
+  };
+  const entry = {
+    courseId: 'development', testId: 'quiz', testTitle: 'Тест', questionIndex: 0,
+    question, answerOrder: [1, 0], selectedIndex: null, text: 'Почему оба\nответа подходят?',
+    createdAt: serverTimestamp(), reviewed: false,
+  };
+  const student = () => testEnv.authenticatedContext('student', { email: 's@example.test' }).firestore();
+  const editor = (course: string) => testEnv.authenticatedContext('editor-' + course, {
+    email: 'editor@example.test', role: 'admin', editableCourses: [course],
+  }).firestore();
+  const ref = (db: ReturnType<typeof student>) => doc(db, 'testQuestionFeedback/f1');
+
+  beforeEach(async () => {
+    await testEnv.withSecurityRulesDisabled(async (c) => {
+      const db = c.firestore();
+      const test = { course: 'development', title: 'Тест', status: 'published' };
+      await setDoc(doc(db, 'tests/quiz'), test);
+      await setDoc(doc(db, 'tests/quiz/content/questions'), { questions: [question, modern] });
+      await setDoc(doc(db, 'tests/old'), { ...test, questions: [question] });
+      await setDoc(doc(db, 'tests/draft'), { ...test, status: 'draft', questions: [question] });
+    });
+  });
+
+  it('принимает до выбора и после выбора, в том числе старые тесты', async () => {
+    const db = student();
+    await assertSucceeds(setDoc(ref(db), entry));
+    await assertSucceeds(setDoc(doc(db, 'testQuestionFeedback/current'), {
+      ...entry, questionIndex: 1, question: modern, answerOrder: [2, 0, 1], selectedIndex: 2,
+    }));
+    await assertSucceeds(setDoc(doc(db, 'testQuestionFeedback/f2'), {
+      ...entry, testId: 'old', selectedIndex: 1,
+    }));
+  });
+
+  it('отклоняет гостя, подмену контекста, статуса и лишние поля', async () => {
+    await assertFails(setDoc(ref(testEnv.unauthenticatedContext().firestore()), entry));
+    const target = ref(student());
+    for (const change of [
+      { testId: 'draft' }, { testId: 'no-test' }, { courseId: 'clinical' }, { testTitle: 'Ложь' },
+      { questionIndex: 1 }, { question: { ...question, questionText: 'Изменён' } },
+      { text: ' \n ' }, { text: 'x'.repeat(2001) }, { reviewed: true }, { email: 'x' },
+      { createdAt: Timestamp.fromMillis(0) }, { answerOrder: [0, 0] }, { answerOrder: [0, 2] },
+      { answerOrder: [0, 1, 2] }, { selectedIndex: 3 },
+    ]) {
+      await assertFails(setDoc(target, { ...entry, ...change }));
+    }
+  });
+
+  it('читает только редактор своего курса и супер-админ, меняется только отметка разбора', async () => {
+    const author = student();
+    await assertSucceeds(setDoc(ref(author), entry));
+    for (const db of [author, editor('clinical'), testEnv.unauthenticatedContext().firestore()]) {
+      await assertFails(getDoc(ref(db)));
+      await assertFails(getDocs(collection(db, 'testQuestionFeedback')));
+      await assertFails(updateDoc(ref(db), { reviewed: true }));
+      await assertFails(deleteDoc(ref(db)));
+    }
+    const db = editor('development');
+    await assertFails(getDocs(collection(db, 'testQuestionFeedback')));
+    await assertSucceeds(getDocs(query(collection(db, 'testQuestionFeedback'), where('courseId', '==', 'development'))));
+    await assertSucceeds(getDoc(ref(testEnv.authenticatedContext('owner', { email: SUPER_ADMIN_EMAIL }).firestore())));
+    await assertSucceeds(updateDoc(ref(db), { reviewed: true }));
+    await assertSucceeds(updateDoc(ref(db), { reviewed: false }));
+    await assertFails(updateDoc(ref(db), { text: 'Другое' }));
+    await assertFails(deleteDoc(ref(db)));
+  });
+});
