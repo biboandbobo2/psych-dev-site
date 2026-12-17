@@ -10,6 +10,12 @@ import { loadEvents } from "./store.js";
 import { syncEvent } from "./sync.js";
 
 export {
+  getZoomAttendanceRegister,
+  exportZoomAttendanceRegister,
+  setZoomAttendanceRegisterMatch,
+} from "./registerCallables.js";
+
+export {
   getZoomAttendance,
   setZoomAttendanceConnection,
   syncZoomAttendance,

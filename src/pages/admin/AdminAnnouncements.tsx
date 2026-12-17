@@ -23,6 +23,7 @@ import {
 } from './announcements/AdminFeedFilters';
 import { AdminFeedList } from './announcements/AdminFeedList';
 import { GroupZoomAttendancePanel } from '../../features/zoomAttendance';
+import { SUPER_ADMIN_EMAIL } from '../../constants/superAdmin';
 
 const GROUP_ACCENTS = [
   'border-l-2 border-indigo-400',
@@ -212,7 +213,11 @@ export default function AdminAnnouncements() {
           )}
 
           {availableGroups.some((group) => group.id === selectedGroupId && !group.isSystem) && (
-            <GroupZoomAttendancePanel key={selectedGroupId} groupId={selectedGroupId} />
+            <GroupZoomAttendancePanel
+              key={selectedGroupId}
+              groupId={selectedGroupId}
+              showRegister={isSuperAdmin && user?.email === SUPER_ADMIN_EMAIL}
+            />
           )}
 
           <section className="space-y-3">

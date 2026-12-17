@@ -8,6 +8,7 @@ import type {
 } from "./model.js";
 import { buildRows, DAY, MINUTE, selectInstances } from "./logic.js";
 import { groupRef, sessionMatches, sessionRef } from "./store.js";
+import { registerLesson } from "./register.js";
 
 class PendingReport extends Error {}
 
@@ -80,12 +81,30 @@ export async function syncEvent(
   try {
     const instances = await client.instances(
       event.meetingId,
-      event.startAtMs - 30 * MINUTE,
+      event.startAtMs - 90 * MINUTE,
       event.endAtMs,
     );
     let selected: typeof instances;
     try {
       selected = selectInstances(instances, event, siblings);
+      // Only fall back to a single early start with no competing calendar owner.
+      if (!selected.length) {
+        const early = instances.filter(({ start_time }) => {
+          const time = Date.parse(start_time);
+          return (
+            time >= event.startAtMs - 90 * MINUTE &&
+            time < event.startAtMs - 30 * MINUTE &&
+            !siblings.some(
+              (other) =>
+                other.id !== event.id &&
+                other.meetingId === event.meetingId &&
+                time < other.endAtMs &&
+                other.startAtMs - 30 * MINUTE < event.startAtMs,
+            )
+          );
+        });
+        if (early.length === 1) selected = early;
+      }
     } catch {
       throw new PendingReport(
         "Одна сессия Zoom подходит нескольким занятиям. Уточните время в календаре.",
@@ -144,6 +163,20 @@ export async function syncEvent(
         settings.data()?.accountKey !== config.accountKey
       )
         return;
+      const register = groupRef(groupId).collection("register").doc("settings");
+      if ((await tx.get(register)).data()?.accountKey === config.accountKey) {
+        const lesson = registerLesson(event, config.accountKey!, rows);
+        if (Buffer.byteLength(JSON.stringify(lesson)) < 750_000) {
+          tx.set(register.collection("lessons").doc(event.id), lesson);
+        } else {
+          tx.set(register.collection("lessons").doc(event.id), {
+            ...lesson,
+            entries: [],
+            status: "error",
+            message: "Слишком большой отчёт. Откройте детализацию занятия.",
+          });
+        }
+      }
       tx.set(snapshot, {
         createdAtMs: now,
         meetingUuids: reports.map((r) => r.uuid),

@@ -217,5 +217,6 @@ export { onExamSlotWrite } from './examNotifications.js';
 export { apiProxy } from './apiProxy.js';
 export {
   getZoomAttendance, setZoomAttendanceConnection, syncZoomAttendance,
+  getZoomAttendanceRegister, setZoomAttendanceRegisterMatch, exportZoomAttendanceRegister,
   matchZoomAttendanceParticipant, getMyZoomAttendance, pollZoomAttendance,
 } from './zoomAttendance/index.js';

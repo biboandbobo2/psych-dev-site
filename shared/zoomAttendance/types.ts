@@ -82,3 +82,45 @@ export interface MyZoomAttendanceResponse {
   percent: number | null;
   present: boolean | null;
 }
+
+/** Separate admin register. Roster identifiers are not login credentials or access grants. */
+export interface ZoomRegister {
+  title: string;
+  spreadsheetUrl?: string;
+  revision: number;
+  minPercent: number;
+  students: { id: string; name: string; group: string }[];
+  lessons: {
+    id: string;
+    startAtMs: number;
+    endAtMs: number;
+    kind: "seminar" | "practice";
+    status: ZoomAttendanceStatus;
+    message: string | null;
+    cells: ({ minutes: number; present: boolean; provisional: boolean } | null)[];
+  }[];
+  names: {
+    key: string;
+    name: string;
+    studentId: string | null;
+    generic: boolean;
+    provisional: boolean;
+    occurrences: {
+      lessonId: string;
+      studentId: string | null;
+      minutes: number;
+      provisional: boolean;
+      ambiguous: boolean;
+      overridden: boolean;
+    }[];
+  }[];
+}
+
+export interface SetZoomRegisterMatch {
+  groupId: string;
+  revision: number;
+  nameKey: string;
+  studentId: string | null;
+  lessonId?: string;
+  reset?: boolean;
+}

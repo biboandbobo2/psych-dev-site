@@ -65,7 +65,7 @@ export function buildRows(
       );
       const join = Date.parse(p.join_time ?? "");
       const leave = Date.parse(p.leave_time ?? "");
-      if (!Number.isFinite(join) || !Number.isFinite(leave) || leave <= join) {
+      if (!Number.isFinite(join) || !Number.isFinite(leave) || leave < join) {
         throw new Error(
           "Отчёт Zoom ещё не содержит корректное время подключений.",
         );

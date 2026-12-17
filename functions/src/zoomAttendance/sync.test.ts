@@ -84,29 +84,25 @@ const config: AttendanceConfig = {
 const path = "zoomAttendanceGroups/group/sessions/event";
 function client() {
   return {
-    instances: vi
-      .fn()
-      .mockResolvedValue([
-        {
-          uuid: "session",
-          start_time: new Date(event.startAtMs).toISOString(),
-        },
-      ]),
-    report: vi
-      .fn()
-      .mockResolvedValue({
+    instances: vi.fn().mockResolvedValue([
+      {
         uuid: "session",
         start_time: new Date(event.startAtMs).toISOString(),
-        end_time: new Date(event.endAtMs).toISOString(),
-        participants: [
-          {
-            participant_user_id: "stable",
-            name: "Ученик",
-            join_time: new Date(event.startAtMs).toISOString(),
-            leave_time: new Date(event.endAtMs).toISOString(),
-          },
-        ],
-      }),
+      },
+    ]),
+    report: vi.fn().mockResolvedValue({
+      uuid: "session",
+      start_time: new Date(event.startAtMs).toISOString(),
+      end_time: new Date(event.endAtMs).toISOString(),
+      participants: [
+        {
+          participant_user_id: "stable",
+          name: "Ученик",
+          join_time: new Date(event.startAtMs).toISOString(),
+          leave_time: new Date(event.endAtMs).toISOString(),
+        },
+      ],
+    }),
   };
 }
 const run = (c: ReturnType<typeof client>, force = false) =>
@@ -120,6 +116,39 @@ beforeEach(() => {
 });
 
 describe("attendance import publication", () => {
+  it("updates the register in the publication transaction after an early start", async () => {
+    records.set("zoomAttendanceGroups/group/register/settings", {
+      accountKey: "primary",
+    });
+    const c = client();
+    c.instances.mockResolvedValueOnce([
+      {
+        uuid: "session",
+        start_time: new Date(event.startAtMs - 66 * MINUTE).toISOString(),
+      },
+    ]);
+    const report = await c.report("session");
+    const zero = {
+      ...report.participants[0],
+      leave_time: report.participants[0].join_time,
+    };
+    c.report.mockResolvedValueOnce({
+      ...report,
+      participants: [zero, ...report.participants],
+    });
+    await run(c);
+    expect(
+      records.get("zoomAttendanceGroups/group/register/settings/lessons/event"),
+    ).toMatchObject({
+      status: "ready",
+      entries: [
+        {
+          name: "Ученик",
+          intervals: [{ startMs: event.startAtMs, endMs: event.endAtMs }],
+        },
+      ],
+    });
+  });
   it("publishes a complete snapshot and skips the next scheduled import", async () => {
     const c = client();
     expect(await run(c)).toBe(true);

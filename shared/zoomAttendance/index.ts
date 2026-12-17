@@ -11,4 +11,6 @@ export type {
   SetZoomAttendanceConnection,
   MatchZoomAttendanceParticipant,
   MyZoomAttendanceResponse,
+  ZoomRegister,
+  SetZoomRegisterMatch,
 } from "./types.js";

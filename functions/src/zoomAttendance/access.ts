@@ -1,5 +1,5 @@
 import { HttpsError, type CallableRequest } from "firebase-functions/v2/https";
-import { getFirestore } from "firebase-admin/firestore";
+import { getFirestore, type Transaction } from "firebase-admin/firestore";
 import { isSuperAdmin } from "../lib/shared.js";
 import type { AttendanceGroup } from "./model.js";
 
@@ -20,10 +20,12 @@ export async function requireGroup(
   request: Pick<CallableRequest, "auth">,
   groupId: string,
   memberOnly = false,
+  tx?: Transaction,
 ): Promise<AttendanceGroup> {
   if (!request.auth)
     throw new HttpsError("unauthenticated", "Войдите на сайт.");
-  const snap = await getFirestore().collection("groups").doc(groupId).get();
+  const ref = getFirestore().collection("groups").doc(groupId);
+  const snap = await (tx ? tx.get(ref) : ref.get());
   if (!snap.exists || snap.data()?.isSystem)
     throw new HttpsError("not-found", "Группа не найдена.");
   const group = snap.data() as AttendanceGroup;

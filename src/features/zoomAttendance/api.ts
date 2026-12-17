@@ -41,3 +41,34 @@ export const getMyAttendance = async (input: Required<ZoomAttendanceQuery>) =>
       "getMyZoomAttendance",
     )(input)
   ).data;
+
+export const getRegister = async (groupId: string) =>
+  (
+    await httpsCallable<
+      { groupId: string },
+      import("../../../shared/zoomAttendance").ZoomRegister | null
+    >(
+      functions,
+      "getZoomAttendanceRegister",
+    )({ groupId })
+  ).data;
+export const saveRegisterMatch = async (
+  input: import("../../../shared/zoomAttendance").SetZoomRegisterMatch,
+) =>
+  (
+    await httpsCallable<
+      import("../../../shared/zoomAttendance").SetZoomRegisterMatch,
+      { success: true }
+    >(
+      functions,
+      "setZoomAttendanceRegisterMatch",
+    )(input)
+  ).data;
+
+export const exportRegister = async (groupId: string) =>
+  (
+    await httpsCallable<{ groupId: string }, { success: true }>(
+      functions,
+      "exportZoomAttendanceRegister",
+    )({ groupId })
+  ).data;

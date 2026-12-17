@@ -13,6 +13,8 @@ import type { ZoomAttendanceResponse } from "../../../shared/zoomAttendance";
 
 const api = vi.hoisted(() => ({
   getAttendance: vi.fn(),
+  getRegister: vi.fn().mockResolvedValue(null),
+  saveRegisterMatch: vi.fn(),
   matchParticipant: vi.fn(),
   setConnection: vi.fn(),
   syncAttendance: vi.fn(),
@@ -340,4 +342,13 @@ describe("запоминание имени Zoom", () => {
       }),
     );
   });
+});
+
+it("скрывает ведомость при отзыве showRegister и заново загружает при открытии", async () => {
+  const view = render(<GroupZoomAttendancePanel groupId="g" showRegister />);
+  await waitFor(() => expect(api.getRegister).toHaveBeenCalledTimes(1));
+  view.rerender(<GroupZoomAttendancePanel groupId="g" showRegister={false} />);
+  expect(screen.queryByLabelText("Ведомость Zoom")).not.toBeInTheDocument();
+  view.rerender(<GroupZoomAttendancePanel groupId="g" showRegister />);
+  await waitFor(() => expect(api.getRegister).toHaveBeenCalledTimes(2));
 });
