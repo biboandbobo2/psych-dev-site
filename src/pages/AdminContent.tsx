@@ -44,6 +44,7 @@ export default function AdminContent() {
   const { setCurrentCourse } = useCourseStore();
   const { courses, loading: coursesLoading } = useEditableCourses();
   const userRole = useAuthStore((s) => s.userRole);
+  const userUid = useAuthStore((s) => s.user?.uid);
   const adminEditableCourses = useAuthStore((s) => s.adminEditableCourses);
   const [periods, setPeriods] = useState<AdminPeriod[]>([]);
   const [loading, setLoading] = useState(true);
@@ -95,6 +96,10 @@ export default function AdminContent() {
   const canWriteAnnouncements =
     userRole === 'super-admin' || myAnnouncementGroups.length > 0;
   const loadRequestId = useRef(0);
+
+  useEffect(() => {
+    setShowTestEditor(false);
+  }, [activeCourse, userUid, canEditActiveCourse]);
 
   const loadPeriods = async (courseId: string = activeCourse) => {
     const requestId = ++loadRequestId.current;
@@ -257,10 +262,10 @@ export default function AdminContent() {
         </p>
       </div>
 
-      {showTestEditor && (
+      {showTestEditor && canEditActiveCourse && activeCourse && (
         <TestEditorModal
           onClose={() => setShowTestEditor(false)}
-          defaultCourse={isCore ? activeCourse : 'development'}
+          defaultCourse={activeCourse as CourseType}
         />
       )}
 

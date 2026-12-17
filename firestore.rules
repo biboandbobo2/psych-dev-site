@@ -16,14 +16,13 @@ service cloud.firestore {
     }
 
     function isSuperAdmin() {
-      return isAuthenticated() && request.auth.token.email == 'biboandbobo2@gmail.com';
+      return isAuthenticated() && request.auth.token.get('email', '') == 'biboandbobo2@gmail.com';
     }
 
     function isAdmin() {
       return isSuperAdmin() || (
         isAuthenticated() &&
-        request.auth.token.role != null &&
-        request.auth.token.role in ['admin', 'super-admin']
+        request.auth.token.get('role', '') in ['admin', 'super-admin']
       );
     }
 
@@ -33,17 +32,38 @@ service cloud.firestore {
     function isCoAdmin() {
       return isSuperAdmin() || (
         isAuthenticated() &&
-        request.auth.token.coAdmin == true
+        request.auth.token.get('coAdmin', false) == true
       );
     }
 
     function canEditCourse(courseId) {
       return isSuperAdmin() || (
         isAuthenticated() &&
-        request.auth.token.role == 'admin' &&
-        request.auth.token.editableCourses is list &&
+        request.auth.token.get('role', '') == 'admin' &&
+        request.auth.token.get('editableCourses', null) is list &&
         courseId in request.auth.token.editableCourses
       );
+    }
+
+    function managesTest(test) {
+      return isSuperAdmin() || (isAuthenticated()
+        && test.createdBy == request.auth.uid && canEditCourse(test.course));
+    }
+
+    // Указатель лишь помогает rules найти группу. Сам по себе он прав не даёт.
+    function grantsTestCourse(groupId, courseId) {
+      let group = /databases/$(database)/documents/groups/$(groupId);
+      return groupId is string && groupId.matches('[^/]+') && exists(group)
+        && request.auth.uid in get(group).data.memberIds
+        && courseId in get(group).data.get('grantedCourses', []);
+    }
+
+    function canStudyTest(courseId) {
+      let profile = /databases/$(database)/documents/users/$(request.auth.uid);
+      let pointer = /databases/$(database)/documents/users/$(request.auth.uid)/testCourseGroups/$(courseId);
+      return isAdmin()
+        || (exists(profile) && get(profile).data.get('courseAccess', {}).get(courseId, false) == true)
+        || (exists(pointer) && grantsTestCourse(get(pointer).data.groupId, courseId));
     }
 
     // Персональные данные (email, телефон, alteg.io-связки). Читают только
@@ -54,9 +74,22 @@ service cloud.firestore {
     // имя/почту/аватар участников его курса.
     match /users/{userId} {
       allow read: if isOwner(userId) || isSuperAdmin() || isCoAdmin();
-      allow create: if isAuthenticated() && request.auth.uid == userId;
-      allow update: if isOwner(userId) || isSuperAdmin();
+      function accessFields() {
+        return ['courseAccess', 'adminEditableCourses', 'editableCourses', 'coAdmin'];
+      }
+      allow create: if isOwner(userId) && (isSuperAdmin() ||
+        (request.resource.data.get('role', 'student') == 'student'
+          && !request.resource.data.keys().hasAny(accessFields())));
+      allow update: if isSuperAdmin() || (isOwner(userId)
+        && !request.resource.data.diff(resource.data).affectedKeys().hasAny(accessFields().concat(['role'])));
       allow delete: if isSuperAdmin();
+
+      match /testCourseGroups/{courseId} {
+        allow get, delete: if isOwner(userId);
+        allow create, update: if isOwner(userId)
+          && request.resource.data.keys().hasOnly(['groupId'])
+          && grantsTestCourse(request.resource.data.groupId, courseId);
+      }
 
       // Приватные настройки пользователя: сюда переехал BYOK-ключ Gemini
       // (`geminiApiKey`). Доступ — только владелец, супер-админ тоже не читает.
@@ -387,12 +420,18 @@ service cloud.firestore {
     }
 
     match /testResults/{resultId} {
-      allow read: if isAuthenticated() &&
-        (resource.data.userId == request.auth.uid || isAdmin());
-      allow create: if isAuthenticated() &&
-        request.resource.data.userId == request.auth.uid;
-      allow update, delete: if isAuthenticated() &&
-        resource.data.userId == request.auth.uid;
+      function validAttempt(d) {
+        let test = get(/databases/$(database)/documents/tests/$(d.testId)).data;
+        return test.status == 'published' && canStudyTest(test.course)
+          && d.totalQuestions is int && d.totalQuestions > 0 && d.totalQuestions == test.questionCount
+          && d.score is int && d.score >= 0 && d.score <= d.totalQuestions
+          && d.percentage is int && d.percentage == math.floor(100.0 * d.score / d.totalQuestions + 0.5)
+          && d.completedAt is timestamp;
+      }
+      allow read: if isSuperAdmin() || isOwner(resource.data.userId);
+      allow create: if isOwner(request.resource.data.userId)
+        && request.resource.data.testId.matches('[^/]+') && validAttempt(request.resource.data);
+      allow update, delete: if false;
     }
 
     match /timelines/{userId} {
@@ -519,7 +558,7 @@ service cloud.firestore {
         let content = /databases/$(database)/documents/tests/$(d.testId)/content/questions;
         let questions = exists(content) ? get(content).data.questions : test.questions;
         return test.status == 'published'
-          && d.courseId == test.get('course', 'development')
+          && d.courseId == test.get('course', 'development') && canStudyTest(d.courseId)
           && d.testTitle == test.title
           && d.questionIndex is int && d.questionIndex >= 0
           && d.questionIndex < questions.size()
@@ -553,44 +592,50 @@ service cloud.firestore {
       allow delete: if false;
     }
 
-    // Тесты курса (динамические тесты в /tests и /tests-lesson).
-    // Чтение публичное — раньше работало через catch-all с `allow read: if true`.
-    // Запись гейтится курсом теста (AC-1, 2026-08-29): админ пишет только
-    // тесты своих курсов из claim `editableCourses`, super-admin — любые.
-    // До этого стоял голый isAdmin(), то есть любой админ мог править тест
-    // любого курса; UI-селектор курса уже был ограничен `editableCourses`.
-    // Поле курса в документе — `course` (см. TestSummary в src/types/tests.ts).
+    // Каталог опубликованных тестов нужен для достижений. Ключи и вопросы
+    // лежат отдельно, доступ к ним проверяется по актуальным правам на курс.
     match /tests/{testId} {
-      // Курс теста строкой. Поля нет (легаси-документ) или значение не строка
-      // → '': такой курс не проходит canEditCourse ни у кого, кроме super-admin.
-      function courseOf(data) {
-        return data.get('course', '') is string ? data.get('course', '') : '';
+      function completePublication(test) {
+        let path = /databases/$(database)/documents/tests/$(testId)/content/questions;
+        return test.get('status', '') != 'published' || (test.questionCount is int
+          && test.questionCount > 0 && test.questionCount <= 20
+          && getAfter(path).data.questions is list
+          && getAfter(path).data.questions.size() == test.questionCount);
       }
 
-      allow read: if true;
-      allow create: if canEditCourse(courseOf(request.resource.data));
-      // Перенос теста в другой курс требует прав на оба — старый и новый.
-      allow update: if canEditCourse(courseOf(resource.data)) &&
-        canEditCourse(courseOf(request.resource.data));
-      allow delete: if canEditCourse(courseOf(resource.data));
+      function validLink(test) {
+        let previous = test.get('prerequisiteTestId', null);
+        return previous == null || (previous is string && previous.matches('[^/]+') && previous != testId
+          && get(/databases/$(database)/documents/tests/$(previous)).data.course == test.course
+          && managesTest(get(/databases/$(database)/documents/tests/$(previous)).data));
+      }
 
-      // Вопросы теста (tests/{id}/content/questions). Чтение публичное,
-      // запись — по курсу РОДИТЕЛЬСКОГО документа: в самом subdoc курса нет.
-      // Родитель на момент записи всегда существует: клиент создаёт тест и
-      // только потом пишет вопросы, а при удалении сначала убирает вопросы и
-      // лишь затем сам тест (src/lib/tests.ts). Если родителя всё же нет,
-      // курс проверять не по чему — тогда только super-admin: сиротские
-      // вопросы без теста заводить незачем.
+      allow read: if isSuperAdmin() || (isAuthenticated() &&
+        (resource.data.status == 'published' || managesTest(resource.data)));
+      allow create: if managesTest(request.resource.data)
+        && !('questions' in request.resource.data) && validLink(request.resource.data)
+        && completePublication(request.resource.data);
+      allow update: if managesTest(resource.data) && managesTest(request.resource.data)
+        && !request.resource.data.diff(resource.data).affectedKeys().hasAny(['createdBy'])
+        && !('questions' in request.resource.data) && validLink(request.resource.data)
+        && completePublication(request.resource.data);
+      allow delete: if managesTest(resource.data)
+        && !existsAfter(/databases/$(database)/documents/tests/$(testId)/content/questions);
+
       match /content/{contentId} {
-        function parentTestCourse() {
-          return exists(/databases/$(database)/documents/tests/$(testId))
-            ? courseOf(get(/databases/$(database)/documents/tests/$(testId)).data)
-            : '';
+        function parentPath() {
+          return /databases/$(database)/documents/tests/$(testId);
         }
-
-        allow read: if true;
-        // isSuperAdmin() первым — короткое замыкание экономит get() родителя.
-        allow write: if isSuperAdmin() || canEditCourse(parentTestCourse());
+        function canReadQuestions(test) {
+          return (test.status == 'published' && canStudyTest(test.course)) || managesTest(test);
+        }
+        allow read: if isSuperAdmin() || (isAuthenticated() && exists(parentPath())
+          && canReadQuestions(get(parentPath()).data));
+        allow create, update: if isAuthenticated() && contentId == 'questions'
+          && managesTest(getAfter(parentPath()).data)
+          && (!exists(parentPath()) || managesTest(get(parentPath()).data))
+          && completePublication(getAfter(parentPath()).data);
+        allow delete: if !existsAfter(parentPath()) && (isSuperAdmin() || managesTest(get(parentPath()).data));
       }
     }
 

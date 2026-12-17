@@ -22,7 +22,9 @@ service firebase.storage {
     // Медиа-файлы для вопросов тестов
     match /tests/{testId}/questions/{questionId}/{fileName} {
       allow read: if true; // Все могут читать медиа в тестах
-      allow write, delete: if isAdminOrSuperAdmin(); // Админы и супер-админы могут загружать/удалять
+      allow create: if resource == null && isAdminOrSuperAdmin()
+        && fileName.matches('(image|audio)-[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\\.(jpg|png|gif|webp|mp3|wav|ogg)');
+      allow update, delete: if false;
     }
   }
 }

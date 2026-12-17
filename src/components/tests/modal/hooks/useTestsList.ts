@@ -1,94 +1,75 @@
-import { useState, useCallback, useEffect } from 'react';
-import { getAllTests, getTestById } from '../../../../lib/tests';
+import { useState, useCallback, useEffect, useMemo, useRef } from 'react';
+import { useAuth } from '../../../../auth/AuthProvider';
+import { getEditableTests } from '../../../../lib/tests';
 import { debugError } from '../../../../lib/debug';
 import type { TestSummary } from '../../../../types/tests';
 
-/**
- * Hook for managing tests list data
- */
-export function useTestsList() {
-  const [tests, setTests] = useState<TestSummary[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
-  const [nextLevelCache, setNextLevelCache] = useState<Record<string, string>>({});
+interface TestsListState {
+  scope: string;
+  tests: TestSummary[];
+  loading: boolean;
+  error: string | null;
+}
+
+/** Загружает тесты выбранного курса, для автора — только его собственные. */
+export function useTestsList(course: string) {
+  const { user, isSuperAdmin } = useAuth();
+  const uid = user?.uid;
+  const scope = JSON.stringify([course, uid, isSuperAdmin]);
+  const requestId = useRef(0);
+  const [state, setState] = useState<TestsListState>({
+    scope: '',
+    tests: [],
+    loading: true,
+    error: null,
+  });
 
   const loadTests = useCallback(async () => {
-    try {
-      setLoading(true);
-      setError(null);
-      const allTests = await getAllTests();
-      setTests(allTests);
-
-      // Build cache of test titles by ID
-      const cache: Record<string, string> = {};
-      allTests.forEach((test) => {
-        cache[test.id] = test.title;
-      });
-      setNextLevelCache(cache);
-
-      // Find missing prerequisite tests
-      const missingPrerequisites = Array.from(
-        new Set(
-          allTests
-            .map((test) => test.prerequisiteTestId)
-            .filter(
-              (id): id is string =>
-                Boolean(id) && !cache[id as string]
-            )
-        )
-      );
-
-      // Fetch missing prerequisite tests
-      if (missingPrerequisites.length > 0) {
-        const fetched = await Promise.all(
-          missingPrerequisites.map(async (id) => {
-            try {
-              const result = await getTestById(id);
-              return result ? { id, title: result.title } : { id, title: '' };
-            } catch (fetchError) {
-              debugError(
-                'Ошибка загрузки связанного теста:',
-                fetchError
-              );
-              return { id, title: '' };
-            }
-          })
-        );
-        setNextLevelCache((prev) => {
-          const next = { ...prev };
-          fetched.forEach(({ id, title }) => {
-            if (title) {
-              next[id] = title;
-            }
-          });
-          return next;
-        });
-      }
-    } catch (err: unknown) {
-      debugError('Ошибка загрузки тестов:', err);
-      setError('Не удалось загрузить список тестов');
-    } finally {
-      setLoading(false);
+    const id = ++requestId.current;
+    if (!uid || !course) {
+      setState({ scope, tests: [], loading: false, error: null });
+      return;
     }
-  }, []);
+    setState({ scope, tests: [], loading: true, error: null });
+    try {
+      const loaded = await getEditableTests(course, isSuperAdmin ? undefined : uid);
+      const tests = loaded.filter((test) =>
+        test.course === course && (isSuperAdmin || test.createdBy === uid)
+      );
+      if (requestId.current === id) {
+        setState({ scope, tests, loading: false, error: null });
+      }
+    } catch (error) {
+      if (requestId.current !== id) return;
+      debugError('Ошибка загрузки тестов:', error);
+      setState({ scope, tests: [], loading: false, error: 'Не удалось загрузить список тестов' });
+    }
+  }, [course, uid, isSuperAdmin, scope]);
 
-  const refreshTests = useCallback(() => {
-    loadTests();
-  }, [loadTests]);
-
-  const removeTest = useCallback((testId: string) => {
-    setTests((prev) => prev.filter((test) => test.id !== testId));
-  }, []);
-
-  // Load tests on mount
   useEffect(() => {
-    loadTests();
+    void loadTests();
+    return () => { requestId.current += 1; };
   }, [loadTests]);
+
+  // До запуска эффекта старый список уже не относится к текущему курсу или пользователю.
+  const current = state.scope === scope
+    ? state
+    : { tests: [], loading: Boolean(uid && course), error: null };
+  const nextLevelCache = useMemo(() => Object.fromEntries(
+    current.tests.map((test) => [test.id, test.title])
+  ), [current.tests]);
+
+  const refreshTests = useCallback(() => { void loadTests(); }, [loadTests]);
+  const removeTest = useCallback((testId: string) => {
+    setState((prev) => prev.scope === scope
+      ? { ...prev, tests: prev.tests.filter((test) => test.id !== testId) }
+      : prev);
+  }, [scope]);
 
   return {
-    tests,
-    loading,
-    error,
+    tests: current.tests,
+    loading: current.loading,
+    error: current.error,
     nextLevelCache,
     loadTests,
     refreshTests,

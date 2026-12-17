@@ -66,8 +66,8 @@ export async function uploadQuestionImage(
     throw new Error(validation.error);
   }
 
-  const fileExtension = file.name.split('.').pop() || 'jpg';
-  const storagePath = `tests/${testId}/questions/${questionId}/image.${fileExtension}`;
+  const fileExtension = ({ 'image/jpeg': 'jpg', 'image/png': 'png', 'image/gif': 'gif', 'image/webp': 'webp' } as Record<string, string>)[file.type];
+  const storagePath = `tests/${testId}/questions/${questionId}/image-${crypto.randomUUID()}.${fileExtension}`;
   const storageRef = ref(storage, storagePath);
 
   await uploadBytes(storageRef, file);
@@ -89,8 +89,8 @@ export async function uploadQuestionAudio(
     throw new Error(validation.error);
   }
 
-  const fileExtension = file.name.split('.').pop() || 'mp3';
-  const storagePath = `tests/${testId}/questions/${questionId}/audio.${fileExtension}`;
+  const fileExtension = ({ 'audio/mpeg': 'mp3', 'audio/mp3': 'mp3', 'audio/wav': 'wav', 'audio/ogg': 'ogg' } as Record<string, string>)[file.type];
+  const storagePath = `tests/${testId}/questions/${questionId}/audio-${crypto.randomUUID()}.${fileExtension}`;
   const storageRef = ref(storage, storagePath);
 
   await uploadBytes(storageRef, file);

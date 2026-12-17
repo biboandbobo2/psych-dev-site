@@ -69,3 +69,22 @@ describe('getYouTubeEmbedUrl', () => {
     expect(getYouTubeEmbedUrl('https://example.com/video')).toBeNull();
   });
 });
+
+describe('вложения вопросов', () => {
+  it('каждую загрузку сохраняет по новому пути и не удаляет старый файл', async () => {
+    const { ref, uploadBytes, getDownloadURL, deleteObject } = await import('firebase/storage');
+    const { uploadQuestionImage, uploadQuestionAudio } = await import('./mediaUpload');
+    vi.mocked(ref).mockImplementation(((_storage: unknown, path: string) => ({ path })) as unknown as typeof ref);
+    vi.mocked(getDownloadURL).mockResolvedValue('https://example.test/media');
+    const image = new File(['image'], 'photo.png', { type: 'image/png' });
+    await uploadQuestionImage('test', 'question', image);
+    await uploadQuestionImage('test', 'question', image);
+    await uploadQuestionAudio('test', 'question', new File(['audio'], 'voice.mp3', { type: 'audio/mpeg' }));
+    const paths = vi.mocked(ref).mock.calls.map((call) => call[1]);
+    expect(paths[0]).toMatch(/^tests\/test\/questions\/question\/image-[\da-f-]+\.png$/);
+    expect(paths[1]).not.toBe(paths[0]);
+    expect(paths[2]).toMatch(/^tests\/test\/questions\/question\/audio-[\da-f-]+\.mp3$/);
+    expect(uploadBytes).toHaveBeenCalledTimes(3);
+    expect(deleteObject).not.toHaveBeenCalled();
+  });
+});

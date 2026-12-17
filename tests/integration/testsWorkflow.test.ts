@@ -203,3 +203,28 @@ describe('testResults.ts flows', () => {
     expect(summary?.bestScore).toBe(92);
   });
 });
+
+describe('атомарное сохранение в редакторе', () => {
+  it('отвязывает уровень, блокирует пустую публикацию и сохранение устаревшей вкладки', async () => {
+    const { saveTestEdit } = await import('../../src/lib/testEditorPersistence');
+    const edit = {
+      title: 'Проверка', course: 'development', rubric: 'full-course', status: 'published' as const,
+      questions: [sampleQuestion], prerequisiteTestId: 'previous', requiredPercentage: 85,
+    };
+    const id = await saveTestEdit(creatorId, edit, null);
+    const original = (await testsModule.getTestById(id))!;
+    expect(original.updatedAt.getTime()).toBeGreaterThan(0);
+    const detached = { ...edit, prerequisiteTestId: undefined, requiredPercentage: undefined };
+    await expect(saveTestEdit(creatorId, { ...detached, questions: [] }, original)).rejects.toThrow();
+    await expect(saveTestEdit(creatorId, { ...detached, questions: [{ ...sampleQuestion, questionText: '  ' }] }, original)).rejects.toThrow();
+    expect((await testsModule.getTestById(id))?.prerequisiteTestId).toBe('previous');
+    await saveTestEdit('super', { ...detached, title: 'Новая версия' }, original);
+    await expect(saveTestEdit(creatorId, edit, original)).rejects.toThrow('изменился');
+    const current = (await testsModule.getTestById(id))!;
+    expect(current).toMatchObject({ title: 'Новая версия', requiredPercentage: 70, createdBy: creatorId, questionCount: 1 });
+    expect(current.prerequisiteTestId).toBeUndefined();
+    await setDoc(testsModule.questionsDocRef(id), { questions: [{ ...sampleQuestion, questionText: 'Внешняя правка' }] });
+    await expect(saveTestEdit(creatorId, edit, current)).rejects.toThrow('изменился');
+    expect((await testsModule.getTestById(id))!.questions[0].questionText).toBe('Внешняя правка');
+  });
+});

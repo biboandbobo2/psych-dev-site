@@ -190,7 +190,6 @@ export function PeriodPage({ config, period }: PeriodPageProps) {
     INTRO_PAGE_HEADING_BY_PATH[config.path] ||
     period?.label ||
     config.navLabel;
-  const { tests: periodTests } = usePeriodTests(config.periodId);
 
   // Определяем тип курса на основе пути
   const isClinicalCourse = location.pathname.startsWith('/clinical/');
@@ -207,6 +206,8 @@ export function PeriodPage({ config, period }: PeriodPageProps) {
     : isGeneralCourse
     ? 'general'
     : 'development';
+
+  const { tests: periodTests } = usePeriodTests(config.periodId, courseType);
 
   // Устанавливаем дефолтный текст заглушки в зависимости от курса
   const defaultPlaceholderText = isDevelopmentCourse

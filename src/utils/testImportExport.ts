@@ -14,6 +14,7 @@ export function exportTestToJson(test: Test): string {
     exportedAt: new Date().toISOString(),
     test: {
       title: test.title,
+      course: test.course,
       rubric: test.rubric,
       prerequisiteTestId: test.prerequisiteTestId,
       questionCount: test.questionCount,
@@ -134,6 +135,9 @@ function normalizeImportedQuestion(rawQuestion: any, index: number): TestQuestio
     revealPolicy,
     revealPolicySource: rawQuestion.revealPolicySource === 'inherit' ? 'inherit' : rawQuestion.revealPolicySource === 'custom' ? 'custom' : undefined,
     explanation: rawQuestion.explanation || undefined,
+    imageUrl: typeof rawQuestion.imageUrl === 'string' ? rawQuestion.imageUrl : undefined,
+    audioUrl: typeof rawQuestion.audioUrl === 'string' ? rawQuestion.audioUrl : undefined,
+    videoUrl: typeof rawQuestion.videoUrl === 'string' ? rawQuestion.videoUrl : undefined,
     customRightMsg: rawQuestion.customRightMsg || rawQuestion.successMessage || undefined,
     customWrongMsg: rawQuestion.customWrongMsg || rawQuestion.failureMessage || undefined,
     resourcesRight: Array.isArray(rawQuestion.resourcesRight) ? rawQuestion.resourcesRight : Array.isArray(rawQuestion.successResources) ? rawQuestion.successResources : undefined,
@@ -163,6 +167,7 @@ export function importTestFromJson(jsonString: string): { success: boolean; data
         success: true,
         data: {
           title: parsed.test.title,
+          course: typeof parsed.test.course === 'string' ? parsed.test.course : undefined,
           rubric: parsed.test.rubric || 'full-course',
           prerequisiteTestId: parsed.test.prerequisiteTestId,
           requiredPercentage: parsed.test.requiredPercentage,

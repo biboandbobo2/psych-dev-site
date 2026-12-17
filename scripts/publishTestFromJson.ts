@@ -108,7 +108,7 @@ async function uploadPhoto(
   questionId: string,
   localPath: string,
 ): Promise<string> {
-  const dst = `tests/${testId}/questions/${questionId}/image.jpg`;
+  const dst = `tests/${testId}/questions/${questionId}/image-${randomUUID()}.jpg`;
   const token = randomUUID();
   await bucket.upload(localPath, {
     destination: dst,
@@ -134,6 +134,13 @@ async function main() {
     process.exit(1);
   }
 
+  if (!source.test.title?.trim() || !source.test.course?.trim() || source.test.questions.some(q => {
+    const answers = q.answers as { id: string; text: string }[];
+    return typeof q.questionText !== 'string' || !q.questionText.trim() || !Array.isArray(answers)
+      || answers.length < 2 || answers.length > 8 || answers.some(a => !a.text?.trim() || !a.id?.trim())
+      || new Set(answers.map(a => a.id)).size !== answers.length;
+  })) throw new Error('Проверьте название, курс, текст вопросов и варианты ответов.');
+
   const lint = lintTest(source.test.questions as unknown as Parameters<typeof lintTest>[0]);
   for (const w of lint.warnings) console.log(`⚠ ${w}`);
   if (lint.errors.length) {
@@ -153,7 +160,9 @@ async function main() {
     return cleaned;
   });
 
-  let testId = opts.updateTestId;
+  if (!questions.length || questions.length > 20 || !['published', 'draft', 'unpublished'].includes(opts.status)) {
+    throw new Error('Проверьте статус теста и количество вопросов (от 1 до 20).');
+  }
 
   if (opts.dryRun) {
     console.log('[dry-run] would', opts.updateTestId ? 'update' : 'create', 'test:', t.title);
@@ -170,79 +179,43 @@ async function main() {
     return;
   }
 
-  // 1. Создаём/обновляем документ: метаданные в tests/{id},
-  //    вопросы отдельно в tests/{id}/content/questions
-  if (testId) {
-    await db.collection('tests').doc(testId).update({
-      title: t.title,
-      course: t.course,
-      rubric: t.rubric,
-      ...(t.prerequisiteTestId ? { prerequisiteTestId: t.prerequisiteTestId } : {}),
-      requiredPercentage: t.requiredPercentage ?? 70,
-      questionCount: questions.length,
-      defaultRevealPolicy: t.defaultRevealPolicy,
-      appearance: t.appearance,
-      questions: FieldValue.delete(),
-      status: opts.status,
-      updatedAt: now,
-    });
-    console.log(`✓ updated tests/${testId}`);
-  } else {
-    const ref = await db.collection('tests').add({
-      title: t.title,
-      course: t.course,
-      rubric: t.rubric,
-      ...(t.prerequisiteTestId ? { prerequisiteTestId: t.prerequisiteTestId } : {}),
-      status: opts.status,
-      requiredPercentage: t.requiredPercentage ?? 70,
-      questionCount: questions.length,
-      defaultRevealPolicy: t.defaultRevealPolicy,
-      appearance: t.appearance,
-      createdBy: SUPER_ADMIN_UID,
-      createdAt: now,
-      updatedAt: now,
-    });
-    testId = ref.id;
-    console.log(`✓ created tests/${testId}`);
-  }
-  await db.collection('tests').doc(testId).collection('content').doc('questions').set({ questions });
-  console.log(`✓ questions → tests/${testId}/content/questions (${questions.length})`);
-
-  // 2. Опционально: фото → Storage → imageUrl
-  if (opts.photosDir && bucket) {
-    const withPhotos = t.questions.filter((q) => q._photoFile);
-    if (withPhotos.length === 0) {
-      console.log('  (нет вопросов с _photoFile, пропускаю заливку фото)');
-    } else {
-      const updated = [...questions];
-      let uploaded = 0;
-      for (const srcQ of withPhotos) {
-        const fp = join(opts.photosDir, srcQ._photoFile!);
-        if (!existsSync(fp)) {
-          console.warn('  ! ' + srcQ.id + ': файл ' + srcQ._photoFile + ' не найден, пропуск');
-          continue;
-        }
-        const idx = updated.findIndex((q) => (q as { id: string }).id === srcQ.id);
-        if (idx < 0) continue;
-        const imageUrl = await uploadPhoto(bucket, testId!, srcQ.id, fp);
-        (updated[idx] as Record<string, unknown>).imageUrl = imageUrl;
-        uploaded += 1;
-        console.log(`  ✓ ${srcQ.id} ← ${srcQ._photoFile}`);
-      }
-      if (uploaded > 0) {
-        await db
-          .collection('tests')
-          .doc(testId)
-          .collection('content')
-          .doc('questions')
-          .set({ questions: updated });
-        await db.collection('tests').doc(testId).update({
-          updatedAt: FieldValue.serverTimestamp(),
-        });
-        console.log(`✓ imageUrl проставлен для ${uploaded} вопросов`);
-      }
+  // Загрузить файлы до публикации. Прежние ссылки живут до успешной записи.
+  const tests = db.collection('tests');
+  const ref = opts.updateTestId ? tests.doc(opts.updateTestId) : tests.doc();
+  const testId = ref.id;
+  const content = ref.collection('content').doc('questions');
+  const previous = opts.updateTestId ? await ref.get() : null;
+  if (previous && !previous.exists) throw new Error('Тест не найден');
+  if (opts.photosDir) {
+    if (!bucket) throw new Error('Не настроено хранилище для фото');
+    for (const [i, sourceQuestion] of t.questions.entries()) {
+      if (!sourceQuestion._photoFile) continue;
+      const path = join(opts.photosDir, sourceQuestion._photoFile);
+      if (!existsSync(path)) throw new Error('Файл не найден: ' + path);
+      questions[i].imageUrl = await uploadPhoto(bucket, testId, sourceQuestion.id, path);
     }
   }
+
+  const metadata = {
+    title: t.title, course: t.course, rubric: t.rubric, status: opts.status,
+    questionCount: questions.length, requiredPercentage: t.requiredPercentage ?? 70,
+    ...(t.defaultRevealPolicy ? { defaultRevealPolicy: t.defaultRevealPolicy } : {}),
+    ...(t.appearance ? { appearance: t.appearance } : {}),
+    ...(t.prerequisiteTestId ? { prerequisiteTestId: t.prerequisiteTestId } : {}),
+    updatedAt: now,
+  };
+  const batch = db.batch();
+  if (previous) {
+    batch.update(ref, {
+      ...metadata, questions: FieldValue.delete(),
+      ...('prerequisiteTestId' in t && !t.prerequisiteTestId ? { prerequisiteTestId: FieldValue.delete() } : {}),
+    }, { lastUpdateTime: previous.updateTime! });
+  } else {
+    batch.create(ref, { ...metadata, createdBy: SUPER_ADMIN_UID, createdAt: now });
+  }
+  batch.set(content, { questions });
+  await batch.commit();
+  console.log(`✓ ${previous ? 'updated' : 'created'} tests/${testId} (${questions.length} вопросов)`);
 
   console.log(`\nGoto: https://academydom.com/tests/dynamic/${testId}`);
 }

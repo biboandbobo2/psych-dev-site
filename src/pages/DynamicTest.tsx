@@ -1,6 +1,6 @@
 import { QuestionFeedbackForm } from '../components/tests/QuestionFeedbackForm';
 import { useState, useEffect, useMemo, type CSSProperties } from 'react';
-import { Link, useParams, useNavigate } from 'react-router-dom';
+import { Link, useParams } from 'react-router-dom';
 import { useAuth } from '../auth/AuthProvider';
 import { getTestById } from '../lib/tests';
 import { isTestUnlocked } from '../lib/testAccess';
@@ -21,7 +21,11 @@ import { debugError } from '../lib/debug';
 export default function DynamicTest() {
   const { testId } = useParams<{ testId: string }>();
   const { user } = useAuth();
-  const navigate = useNavigate();
+  return <DynamicTestContent key={`${testId}:${user?.uid}`} testId={testId} />;
+}
+
+function DynamicTestContent({ testId }: { testId: string | undefined }) {
+  const { user, hasCourseAccess } = useAuth();
 
   // Загрузка теста
   const [test, setTest] = useState<Test | null>(null);
@@ -32,7 +36,8 @@ export default function DynamicTest() {
   const [prefetchedHistory, setPrefetchedHistory] = useState<TestResult[] | undefined>();
 
   // Хуки для управления состоянием теста
-  const testProgress = useTestProgress({ test, user });
+  const allowedTest = test && hasCourseAccess(test.course || 'development') ? test : null;
+  const testProgress = useTestProgress({ test: allowedTest, user });
   const answerValidation = useAnswerValidation({
     currentQuestion: testProgress.currentQuestion,
     testRevealPolicy: test?.defaultRevealPolicy,
@@ -44,75 +49,63 @@ export default function DynamicTest() {
     resetAnswerState: answerValidation.resetAnswerState,
   });
 
-  // Загрузка теста
+  const { handleRestart } = testProgress;
+  const { resetAnswerState } = answerValidation;
+
+  // Отменяем устаревшие ответы при смене пользователя, теста или прав.
   useEffect(() => {
+    let cancelled = false;
+    handleRestart();
+    resetAnswerState();
     const loadTest = async () => {
-      if (!testId) {
-        setError('ID теста не указан');
+      setTest(null);
+      setPrefetchedHistory(undefined);
+      setError(null);
+      setLoading(true);
+      if (!testId || !user) {
+        setError(!testId ? 'ID теста не указан' : 'Войдите, чтобы пройти тест');
         setLoading(false);
         return;
       }
-
-      if (!user) {
-        setLoading(false);
-        return;
-      }
-
       try {
-        setLoading(true);
-        const [loadedTest, history] = await Promise.all([
-          getTestById(testId),
-          getTestResults(user.uid, testId).catch((historyError) => {
-            debugError('Не удалось заранее загрузить историю теста:', historyError);
-            return undefined;
-          }),
-        ]);
-        setPrefetchedHistory(history);
-
+        const loadedTest = await getTestById(testId);
+        if (cancelled) return;
         if (!loadedTest) {
           setError('Тест не найден');
-          setLoading(false);
           return;
         }
-
-        if (loadedTest.status !== 'published') {
-          setError('Тест недоступен для прохождения');
-          setLoading(false);
+        if (loadedTest.status !== 'published' || !hasCourseAccess(loadedTest.course || 'development')) {
+          setError('Тест недоступен. Проверьте доступ к курсу.');
           return;
         }
-
-        // Проверка доступа к тесту
         if (loadedTest.prerequisiteTestId) {
-          const unlocked = await isTestUnlocked(
-            user.uid,
-            loadedTest.prerequisiteTestId,
-            loadedTest.requiredPercentage ?? 70
-          );
+          const unlocked = await isTestUnlocked(user.uid, loadedTest.prerequisiteTestId, loadedTest.requiredPercentage ?? 70);
+          if (cancelled) return;
           if (!unlocked) {
-            setError(
-              `Тест заблокирован. Пройдите предыдущий уровень с результатом ≥${loadedTest.requiredPercentage ?? 70}%`
-            );
-            setLoading(false);
-            // Перенаправляем на страницу с тестами через 2 секунды
-            setTimeout(() => {
-              navigate(loadedTest.rubric === 'full-course' ? '/tests' : '/tests-lesson');
-            }, 2000);
+            setError(`Тест заблокирован. Пройдите предыдущий уровень с результатом ≥${loadedTest.requiredPercentage ?? 70}%`);
             return;
           }
         }
-
+        const history = await getTestResults(user.uid, testId).catch((historyError) => {
+          debugError('Не удалось заранее загрузить историю теста:', historyError);
+          return undefined;
+        });
+        if (cancelled) return;
+        setPrefetchedHistory(history);
         setTest(loadedTest);
-        setError(null);
       } catch (err) {
+        if (cancelled) return;
         debugError('Ошибка загрузки теста:', err);
-        setError('Не удалось загрузить тест');
+        setError((err as { code?: string })?.code === 'permission-denied'
+          ? 'Тест недоступен. Проверьте доступ к курсу.'
+          : 'Не удалось загрузить тест');
       } finally {
-        setLoading(false);
+        if (!cancelled) setLoading(false);
       }
     };
-
-    loadTest();
-  }, [testId, user, navigate]);
+    void loadTest();
+    return () => { cancelled = true; };
+  }, [testId, user, hasCourseAccess, handleRestart, resetAnswerState]);
 
   useEffect(() => {
     if (testProgress.finished) setPrefetchedHistory(undefined);
@@ -186,13 +179,13 @@ export default function DynamicTest() {
   }
 
   // Error state
-  if (error || !test) {
+  if (error || !test || !allowedTest) {
     return (
       <div className="min-h-screen bg-gradient-to-br from-blue-50 via-white to-purple-50 px-4 py-12">
         <div className="mx-auto max-w-3xl">
           <div className="rounded-2xl border-2 border-red-200 bg-white p-8 text-center shadow-lg">
             <div className="mb-4 text-6xl">❌</div>
-            <h1 className="mb-2 text-2xl font-bold text-gray-900">{error}</h1>
+            <h1 className="mb-2 text-2xl font-bold text-gray-900">{error || 'Тест недоступен. Проверьте доступ к курсу.'}</h1>
             <Link
               to="/tests"
               className="mt-4 inline-block rounded-lg bg-blue-600 px-6 py-3 text-white transition hover:bg-blue-700"

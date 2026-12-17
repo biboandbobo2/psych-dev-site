@@ -213,7 +213,7 @@ function NotesContent({ courseId }: { courseId: string }) {
 }
 
 export default function CourseIntroPage({ courseId }: CourseIntroPageProps) {
-  const { user } = useAuth();
+  const { user, hasCourseAccess } = useAuth();
   const { courses, loading: coursesLoading } = useCourses();
   const [tests, setTests] = useState<TestSummary[] | null>(null);
   const [testsLoading, setTestsLoading] = useState(true);
@@ -222,14 +222,20 @@ export default function CourseIntroPage({ courseId }: CourseIntroPageProps) {
   const [expanded, setExpanded] = useState<ExpandedSection>(null);
   const { notes: allNotes, loading: notesLoading } = useNotes();
   const { intro, loading: introLoading } = useCourseIntro(courseId);
+  const canAccessTests = Boolean(user) && hasCourseAccess(courseId);
 
   useEffect(() => {
     let cancelled = false;
     setTestsLoading(true);
+    setTests(null);
+    if (!canAccessTests) {
+      setTestsLoading(false);
+      return;
+    }
     getPublishedTests()
       .then((list) => {
         if (cancelled) return;
-        setTests(list.filter((test) => test.course === courseId));
+        setTests(list.filter((test) => (test.course || 'development') === courseId));
       })
       .catch(() => {
         if (!cancelled) setTests([]);
@@ -240,7 +246,7 @@ export default function CourseIntroPage({ courseId }: CourseIntroPageProps) {
     return () => {
       cancelled = true;
     };
-  }, [courseId]);
+  }, [courseId, canAccessTests, user]);
 
   useEffect(() => {
     let cancelled = false;
@@ -277,8 +283,9 @@ export default function CourseIntroPage({ courseId }: CourseIntroPageProps) {
   const courseIcon = course?.icon ?? '📘';
   const specialCta = getSpecialCta(courseId);
 
-  const lessonTests = (tests ?? []).filter((test) => test.rubric !== 'full-course');
-  const courseTests = (tests ?? []).filter((test) => test.rubric === 'full-course');
+  const courseTestList = canAccessTests ? (tests ?? []).filter((test) => (test.course || 'development') === courseId) : [];
+  const lessonTests = courseTestList.filter((test) => test.rubric !== 'full-course');
+  const courseTests = courseTestList.filter((test) => test.rubric === 'full-course');
   const courseNotes = allNotes.filter((note) => note.courseId === courseId);
   const notesLoadingIndicator = notesLoading ? 'Загрузка...' : null;
 
@@ -292,8 +299,8 @@ export default function CourseIntroPage({ courseId }: CourseIntroPageProps) {
   }).length;
 
   const testsAreLoading = testsLoading || resultsLoading;
-  const lessonTestsDisabled = !testsAreLoading && lessonTests.length === 0;
-  const courseTestsDisabled = !testsAreLoading && courseTests.length === 0;
+  const lessonTestsDisabled = !canAccessTests || (!testsAreLoading && lessonTests.length === 0);
+  const courseTestsDisabled = !canAccessTests || (!testsAreLoading && courseTests.length === 0);
   const visibleExpanded =
     (expanded === 'lesson-tests' && lessonTestsDisabled) ||
     (expanded === 'course-tests' && courseTestsDisabled)
@@ -373,7 +380,9 @@ export default function CourseIntroPage({ courseId }: CourseIntroPageProps) {
           icon="📝"
           title="Тесты по занятиям"
           summary={
-            testsAreLoading
+            !canAccessTests
+              ? 'Нет доступа к курсу'
+              : testsAreLoading
               ? 'Загрузка...'
               : lessonTests.length === 0
                 ? 'Тестов пока нет'
@@ -389,7 +398,9 @@ export default function CourseIntroPage({ courseId }: CourseIntroPageProps) {
           icon="📚"
           title="Тесты по курсу"
           summary={
-            testsAreLoading
+            !canAccessTests
+              ? 'Нет доступа к курсу'
+              : testsAreLoading
               ? 'Загрузка...'
               : courseTests.length === 0
                 ? 'Тестов пока нет'

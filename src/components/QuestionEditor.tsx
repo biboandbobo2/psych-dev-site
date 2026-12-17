@@ -85,6 +85,10 @@ export function QuestionEditor({
   };
 
   const handleAnswersChange = (nextAnswers: typeof answers, nextCorrectId?: string | null) => {
+    const removedAnswers = answers.filter((answer) => !nextAnswers.some((next) => next.id === answer.id));
+    if (removedAnswers.length > 0 && !window.confirm(
+      `Удалить вариантов ответа: ${removedAnswers.length}? Их содержимое будет потеряно.`
+    )) return;
     const requestedCorrectId =
       nextCorrectId !== undefined ? nextCorrectId : question.correctAnswerId;
     const sanitizedCorrectId =

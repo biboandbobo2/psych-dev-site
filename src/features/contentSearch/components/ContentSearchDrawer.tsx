@@ -8,8 +8,7 @@ import { useClinicalTopics } from '../../../hooks/useClinicalTopics';
 import { useGeneralTopics } from '../../../hooks/useGeneralTopics';
 import { useSearchHistory } from '../../../hooks';
 import { useContentSearchStore } from '../../../stores';
-import { getPublishedTestsWithQuestions } from '../../../lib/tests';
-import type { Test } from '../../../types/tests';
+import { useSearchTests } from '../hooks/useSearchTests';
 
 interface ContentSearchDrawerProps {
   open: boolean;
@@ -32,21 +31,9 @@ export function ContentSearchDrawer({ open, onClose }: ContentSearchDrawerProps)
   );
 
   // Загружаем тесты
-  const [tests, setTests] = useState<Test[]>([]);
-  const [testsLoading, setTestsLoading] = useState(false);
-  const testsLoadedRef = useRef(false);
+  const { tests, testsLoading } = useSearchTests(open);
 
-  useEffect(() => {
-    if (!open || testsLoadedRef.current) return;
 
-    setTestsLoading(true);
-    getPublishedTestsWithQuestions()
-      .then((loadedTests) => {
-        setTests(loadedTests);
-        testsLoadedRef.current = true;
-      })
-      .finally(() => setTestsLoading(false));
-  }, [open]);
 
   const isLoading =
     periodsLoading || clinicalLoading || generalLoading || testsLoading || transcriptSearchLoading;
