@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom';
 import type { Test, TestAppearance, TestSummary } from '../../types/tests';
 import TestHistory from '../TestHistory';
 import { getCompletionRevealItems } from '../../utils/testRevealPolicy';
+import { getPassingThreshold } from '../../utils/testChainHelpers';
 import { getNextLevelTest } from '../../lib/tests';
 import { debugError } from '../../lib/debug';
 
@@ -56,8 +57,7 @@ export function TestResultsScreen({
   }, [testId]);
 
   const percentage = Math.round((score / totalQuestions) * 100);
-  // Порог прохождения = порог разблокировки следующего уровня (он хранится в самом следующем тесте)
-  const passThreshold = nextLevel?.requiredPercentage ?? test.requiredPercentage ?? 70;
+  const passThreshold = getPassingThreshold(test, nextLevel);
   const passed = percentage >= passThreshold;
   const levelResolved = nextLevel !== undefined;
   const canGoNext = Boolean(nextLevel) && passed;

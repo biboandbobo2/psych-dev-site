@@ -83,6 +83,50 @@ describe('computeAchievements', () => {
     expect(r.xp).toBe(2 * 20 + 10);
   });
 
+  it('70 → 100 → 70: зачёт и дата зависят от следующего уровня независимо от порядка загрузки', () => {
+    const first = at('2026-09-01T10:00:00');
+    const retry = at('2026-09-02T10:00:00');
+    const tests = [
+      { testId: 'c', prerequisiteTestId: 'b', requiredPercentage: 70, attempts: [{ percentage: 70, at: retry }] },
+      { testId: 'a', requiredPercentage: 70, attempts: [{ percentage: 90, at: first }] },
+      { testId: 'b', prerequisiteTestId: 'a', requiredPercentage: 100, attempts: [{ percentage: 70, at: retry }] },
+    ];
+    const before = computeAchievements({ ...base, tests });
+    expect(byId(before, 'first-test')?.earnedAt).toEqual(retry);
+    expect(byId(before, 'deep-dive')?.progress?.done).toBe(2);
+    tests[1].attempts.unshift({ percentage: 100, at: retry });
+    const after = computeAchievements({ ...base, tests });
+    expect(byId(after, 'deep-dive')?.status).toBe('got');
+    expect(after.xp).toBe(70);
+  });
+
+  it('пересчитывает XP за девять зачётов и сохраняет ранее выданную десятую наклейку с её датой', () => {
+    const date = at('2026-09-01T10:00:00');
+    const attempts = [{ percentage: 70, at: date }];
+    const tests = [
+      ...Array.from({ length: 9 }, (_, i) => ({ testId: String(i), requiredPercentage: 70, attempts })),
+      { testId: 'cases', requiredPercentage: 70, attempts },
+      { testId: 'deep', prerequisiteTestId: 'cases', requiredPercentage: 75, attempts: [] },
+    ];
+    const fresh = computeAchievements({ ...base, tests });
+    expect(byId(fresh, 'tests-10')?.progress).toMatchObject({ done: 9, total: 10 });
+    const saved = computeAchievements({ ...base, tests, earned: new Map([['tests-10', date]]) });
+    expect(byId(saved, 'tests-10')).toMatchObject({ status: 'got', earnedAt: date });
+    expect(saved.xp).toBe(180);
+  });
+
+  it('для последнего уровня и одиночного теста действует собственный порог', () => {
+    const attempts = [{ percentage: 74, at: at('2026-09-02T10:00:00') }];
+    const tests = [
+      { testId: 'root', requiredPercentage: 70, attempts: [] },
+      { testId: 'last', prerequisiteTestId: 'root', requiredPercentage: 75, attempts },
+      { testId: 'solo', requiredPercentage: 75, attempts },
+    ];
+    expect(computeAchievements({ ...base, tests }).xp).toBe(0);
+    attempts[0].percentage = 75;
+    expect(computeAchievements({ ...base, tests }).xp).toBe(40);
+  });
+
   it('конспекты: к разным занятиям, «Щедрость» за открытый конспект', () => {
     const r = computeAchievements({
       ...base,

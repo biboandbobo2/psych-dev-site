@@ -1,3 +1,4 @@
+import { getPassingThreshold } from '../../utils/testChainHelpers';
 import {
   ACHIEVEMENTS,
   PROGRAM_COURSE_IDS,
@@ -112,10 +113,16 @@ function testStats(tests: TestInput[]) {
   const perfectFirst: Date[] = [];
   const passedIds = new Set<string>();
   let improvedAt: Date | undefined;
+  const nextById = new Map<string, TestInput>();
+  for (const test of tests) {
+    const previous = test.prerequisiteTestId;
+    if (previous && !nextById.has(previous)) nextById.set(previous, test);
+  }
 
   tests.forEach((test) => {
     const attempts = [...test.attempts].sort((a, b) => a.at.getTime() - b.at.getTime());
-    const pass = attempts.find((a) => a.percentage >= test.requiredPercentage);
+    const threshold = getPassingThreshold(test, nextById.get(test.testId));
+    const pass = attempts.find((a) => a.percentage >= threshold);
     if (pass) {
       passedFirst.push(pass.at);
       passedIds.add(test.testId);
@@ -128,11 +135,10 @@ function testStats(tests: TestInput[]) {
 
   // Цепочки уровней: идём от последнего уровня (на него никто не ссылается) к первому.
   const byId = new Map(tests.map((t) => [t.testId, t]));
-  const hasNext = new Set(tests.map((t) => t.prerequisiteTestId).filter(Boolean));
   let bestChain: AchievementProgress = { done: 0, total: 3, unit: ' ур.' };
   let chainDone = false;
   tests
-    .filter((t) => t.prerequisiteTestId && !hasNext.has(t.testId))
+    .filter((t) => t.prerequisiteTestId && !nextById.has(t.testId))
     .forEach((leaf) => {
       const chain: TestInput[] = [];
       for (let cur: TestInput | undefined = leaf; cur && chain.length < 10; cur = byId.get(cur.prerequisiteTestId ?? '')) {

@@ -14,6 +14,14 @@ export interface TestChain {
  */
 export const MAX_CHAIN_LENGTH = 3;
 
+/** Условие открытия следующего уровня задаёт проходной балл текущего. */
+export function getPassingThreshold(
+  current: Pick<TestSummary, 'requiredPercentage'>,
+  next?: Pick<TestSummary, 'requiredPercentage'> | null,
+): number {
+  return next?.requiredPercentage ?? current.requiredPercentage ?? 70;
+}
+
 /**
  * Очищает название уровня от префикса "Уровень N"
  */

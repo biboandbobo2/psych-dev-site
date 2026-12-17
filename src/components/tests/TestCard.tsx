@@ -1,7 +1,7 @@
 import { Link } from 'react-router-dom';
 import type { CSSProperties } from 'react';
 import { mergeAppearance, createGradient } from '../../utils/testAppearance';
-import { formatLevelLabel, type TestChain } from '../../utils/testChainHelpers';
+import { formatLevelLabel, getPassingThreshold, type TestChain } from '../../utils/testChainHelpers';
 import type { TestAttemptSummary } from '../../types/testResults';
 
 interface TestCardProps {
@@ -122,7 +122,7 @@ export function TestCard({
             </span>
             <BestResultBadge
               summary={resultsByTestId?.get(root.id)}
-              passingThreshold={levels[0]?.requiredPercentage ?? root.requiredPercentage ?? 70}
+              passingThreshold={getPassingThreshold(root, levels[0])}
             />
           </div>
         </div>
@@ -146,7 +146,7 @@ export function TestCard({
                   <span className="flex items-center gap-2">
                     <BestResultBadge
                       summary={resultsByTestId?.get(level.id)}
-                      passingThreshold={levels[idx + 1]?.requiredPercentage ?? level.requiredPercentage ?? 70}
+                      passingThreshold={getPassingThreshold(level, levels[idx + 1])}
                     />
                     <span className="text-xs text-blue-500">→</span>
                   </span>
