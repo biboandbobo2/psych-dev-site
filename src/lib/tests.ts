@@ -39,7 +39,7 @@ const TESTS_COLLECTION = 'tests';
 const CONTENT_SUBCOLLECTION = 'content';
 const QUESTIONS_DOC_ID = 'questions';
 
-function questionsDocRef(testId: string) {
+export function questionsDocRef(testId: string) {
   return doc(db, TESTS_COLLECTION, testId, CONTENT_SUBCOLLECTION, QUESTIONS_DOC_ID);
 }
 

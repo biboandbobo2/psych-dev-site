@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
+import { TestFeedbackArchive } from './TestFeedbackArchive';
 import { useAuthStore } from '../../../stores/useAuthStore';
 import { useCourses } from '../../../hooks/useCourses';
 import {
@@ -53,6 +54,7 @@ export default function AdminLectureQuestions() {
     [adminEditableCourses, courses, userRole]
   );
 
+  const showTests = searchParams.get('tab') === 'tests';
   const courseParam = searchParams.get('course');
   const [selectedCourseId, setSelectedCourseId] = useState<string | null>(courseParam);
 
@@ -71,16 +73,16 @@ export default function AdminLectureQuestions() {
       editableCourses.find((course) => course.id === courseParam)?.id ?? editableCourses[0].id;
     if (selectedCourseId) {
       // Чужой ?course= в URL — синхронизируем, как в handleCourseChange.
-      setSearchParams({ course: fallback }, { replace: true });
+      setSearchParams({ course: fallback, ...(showTests && { tab: 'tests' }) }, { replace: true });
     }
     setSelectedCourseId(fallback);
-  }, [courseParam, editableCourses, selectedCourseId, setSearchParams]);
+  }, [courseParam, editableCourses, selectedCourseId, setSearchParams, showTests]);
 
   const canViewSelected =
     selectedCourseId !== null && canEditCourse(userRole, adminEditableCourses, selectedCourseId);
-  const { questions, loading, error } = useCourseQuestions(canViewSelected ? selectedCourseId : null);
+  const { questions, loading, error } = useCourseQuestions(canViewSelected && !showTests ? selectedCourseId : null);
   const { sharedNotes, error: sharedNotesError } = useCourseSharedNotes(
-    canViewSelected ? selectedCourseId : null
+    canViewSelected && !showTests ? selectedCourseId : null
   );
   const { deleteQuestion } = useLectureQuestionActions();
   const { deleteSharedNote } = useSharedLectureNoteActions();
@@ -111,7 +113,7 @@ export default function AdminLectureQuestions() {
 
   const handleCourseChange = (courseId: string) => {
     setSelectedCourseId(courseId);
-    setSearchParams({ course: courseId }, { replace: true });
+    setSearchParams({ course: courseId, ...(showTests && { tab: 'tests' }) }, { replace: true });
   };
 
   const handleDelete = async (questionId: string) => {
@@ -157,17 +159,28 @@ export default function AdminLectureQuestions() {
       {/* Просмотры лекций переехали на «Студентов курса»: там же состав потоков,
           почты и прогресс каждого студента. */}
       {canViewSelected && selectedCourseId ? (
-        <p className="mb-6 text-sm">
+        <nav className="mb-6 flex flex-wrap items-center gap-3 text-sm" aria-label="Обратная связь по курсу">
+          {['Вопросы к занятиям', 'Комментарии к тестам'].map((title, index) => {
+            const active = showTests === (index === 1);
+            return (
+              <Link key={title} aria-current={active ? 'page' : undefined}
+                to={`/admin/questions?course=${selectedCourseId}${index ? '&tab=tests' : ''}`}
+                className={`rounded-lg px-3 py-2 font-medium no-underline ${active
+                  ? 'bg-slate-800 text-white' : 'bg-slate-100 text-slate-700 hover:bg-slate-200'}`}>
+                {title}
+              </Link>
+            );
+          })}
           <Link
             to={`/admin/students?course=${selectedCourseId}`}
             className="text-accent no-underline hover:underline"
           >
             Студенты и просмотры →
           </Link>
-        </p>
+        </nav>
       ) : null}
 
-      {canViewSelected && sharedNotesError ? (
+      {!showTests && canViewSelected && sharedNotesError ? (
         <p className="mb-4 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800">
           Ошибка загрузки конспектов: {sharedNotesError}
         </p>
@@ -177,6 +190,8 @@ export default function AdminLectureQuestions() {
         <p className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800">
           Нет курсов, доступных вам для редактирования.
         </p>
+      ) : showTests && selectedCourseId ? (
+        <TestFeedbackArchive key={selectedCourseId} courseId={selectedCourseId} />
       ) : loading ? (
         <p className="text-muted">Загружаем вопросы…</p>
       ) : error ? (

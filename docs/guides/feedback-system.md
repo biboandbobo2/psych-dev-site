@@ -10,6 +10,8 @@
 
 **Исключение — заявка на доступ к курсу (AC-2, 2026-09-22).** Кнопка «Запросить доступ» на `/home` больше не ходит через `FeedbackModal`: её окно (`src/pages/home/AccessRequestModal.tsx`) сначала пишет заявку в Firestore-коллекцию `accessRequests`, и только потом шлёт уведомление тем же `submitFeedback`. Порядок важен: Telegram здесь best effort — его ошибка уходит в `reportAppError` и не отменяет уже сохранённую заявку, потому что хранилище теперь Firestore, а Telegram — канал уведомления. Схема коллекции и правила — [firestore-schema.md](../reference/firestore-schema.md#accessrequestsrequestid-ac-2); панель обработки — [multi-course.md](multi-course.md).
 
+**Комментарии к вопросам тестов** хранятся отдельно в `testQuestionFeedback`. Они доступны редакторам курса в [архиве комментариев](testing-system.md#комментарии-студентов-к-вопросам). Форма не вызывает `sendFeedback` и не отправляет сообщения в Telegram.
+
 ## Клиент
 
 `src/components/FeedbackModal.tsx` сохраняет существующие варианты кнопки header/profile/mobile и расширенные параметры заголовков/префикса/фиксированного типа. Авторизованное окно может передавать email, имя и роль. Состояния: ввод, отправка, успех, ошибка.
