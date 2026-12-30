@@ -14,8 +14,16 @@ describe('callKarl', () => {
     expect(fetchMock).toHaveBeenCalledWith('/api/karl', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Authorization: 'Bearer test-token' },
-      body: JSON.stringify({ action: 'status', example: 1, page: '/karl' }),
+      body: JSON.stringify({ action: 'status', example: 1 }),
     });
+  });
+
+  it('passes a page only when the user explicitly shares it', async () => {
+    const user = { getIdToken: vi.fn().mockResolvedValue('test-token') } as unknown as User;
+    const fetchMock = vi.fn().mockResolvedValue({ ok: true, json: async () => ({}) });
+    vi.stubGlobal('fetch', fetchMock);
+    await callKarl(user, 'context', { code: '/course/example' });
+    expect(JSON.parse(fetchMock.mock.calls[0][1].body)).toEqual({ action: 'context', code: '/course/example' });
   });
 
   it('preserves the status and message on API errors', async () => {

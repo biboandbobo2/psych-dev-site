@@ -1,6 +1,7 @@
+import { SUPER_ADMIN_EMAIL } from '../constants/superAdmin';
 import { useEffect } from 'react';
 import type { User } from 'firebase/auth';
-import { Link, useSearchParams } from 'react-router-dom';
+import { Link, useLocation, useSearchParams } from 'react-router-dom';
 import {
   FeaturedCoursesSection,
   GeminiKeySection,
@@ -14,9 +15,11 @@ import {
 import { AchievementsSection, useAchievements } from '../features/achievements';
 import { useAuth } from '../auth/AuthProvider';
 import { triggerHaptic } from '../lib/haptics';
+import { Karl } from './lazy';
 import { pluralizeRu } from './timeline/utils';
 
 const TABS: Record<ProfileTab, { title: string; subtitle?: string }> = {
+  karl: { title: 'Карл' },
   achievements: { title: 'Достижения' },
   history: { title: 'История поиска', subtitle: 'Запросы к поиску по сайту, статьям, AI-чату и книгам.' },
   courses: {
@@ -32,7 +35,7 @@ const TABS: Record<ProfileTab, { title: string; subtitle?: string }> = {
 
 const DEFAULT_TAB: ProfileTab = 'achievements';
 
-const isProfileTab = (value: string | null): value is ProfileTab => Boolean(value && value in TABS);
+const isProfileTab = (value: string | null): value is ProfileTab => Boolean(value && Object.prototype.hasOwnProperty.call(TABS, value));
 
 const ROLE_LABELS: Record<string, string> = {
   'super-admin': 'Супер-админ',
@@ -52,16 +55,17 @@ function handleHapticClick(event: React.MouseEvent) {
 function ProfileContent({ user, userRole }: { user: User; userRole: string | null }) {
   const [searchParams, setSearchParams] = useSearchParams();
   const tabParam = searchParams.get('tab');
-  const tab: ProfileTab = isProfileTab(tabParam) ? tabParam : DEFAULT_TAB;
+  const isKarlOwner = user.emailVerified && user.email?.toLowerCase() === SUPER_ADMIN_EMAIL;
+  const tab: ProfileTab = isProfileTab(tabParam) && (tabParam !== 'karl' || isKarlOwner) ? tabParam : DEFAULT_TAB;
   const achievements = useAchievements();
   const statuses = useProfileStatuses();
 
   // Неизвестный ?tab= (в том числе старый ?tab=profile) убираем из адреса.
   useEffect(() => {
-    if (tabParam && !isProfileTab(tabParam)) {
+    if (tabParam && (!isProfileTab(tabParam) || (tabParam === 'karl' && !isKarlOwner))) {
       setSearchParams({}, { replace: true });
     }
-  }, [tabParam, setSearchParams]);
+  }, [tabParam, setSearchParams, isKarlOwner]);
 
   const displayName = user.displayName || user.email?.split('@')[0] || 'Студент';
   const memberSince = user.metadata.creationTime
@@ -105,10 +109,19 @@ function ProfileContent({ user, userRole }: { user: User; userRole: string | nul
     },
   ];
 
+  if (isKarlOwner) groups.unshift({ title: 'Помощник', items: [{ key: 'karl', label: 'Карл', shortLabel: 'Карл', tint: 'bg-pastel-sage' }] });
+
   const selectTab = (next: ProfileTab) => {
     setSearchParams(next === DEFAULT_TAB ? {} : { tab: next }, { replace: true });
     window.scrollTo({ top: 0 });
   };
+
+  if (tab === 'karl') return (
+    <div className="mx-auto max-w-2xl" onClickCapture={handleHapticClick}>
+      <Link to="/profile" className="mb-5 inline-block text-sm text-accent hover:underline">← Личный кабинет</Link>
+      <Karl />
+    </div>
+  );
 
   return (
     <div
@@ -143,6 +156,7 @@ function ProfileContent({ user, userRole }: { user: User; userRole: string | nul
 
 export default function Profile() {
   const { user, loading, userRole } = useAuth();
+  const location = useLocation();
 
   if (loading) {
     return (
@@ -165,6 +179,7 @@ export default function Profile() {
         </p>
         <Link
           to="/login"
+          state={{ from: location }}
           className="inline-flex items-center gap-2 rounded-full bg-accent px-6 py-3 font-medium text-white transition-colors hover:bg-accent-deep"
         >
           Войти / Зарегистрироваться

@@ -65,7 +65,12 @@ export default function PilotDraft({ user }: { user: User }) {
   useEffect(() => {
     active.current = true;
     void refresh();
+    const update = () => { if (!document.hidden) void refresh(); };
+    window.addEventListener('focus', update);
+    document.addEventListener('visibilitychange', update);
     return () => {
+      window.removeEventListener('focus', update);
+      document.removeEventListener('visibilitychange', update);
       active.current = false;
     };
   }, [refresh]);
@@ -103,6 +108,7 @@ export default function PilotDraft({ user }: { user: User }) {
 
   const draft = status?.draft;
   const resultPath = safeResultPath(result?.url);
+  if (!draft && !status?.undoId && !error && !result && !uncertainId) return null;
   return (
     <section className="rounded-[24px] border border-border bg-card p-6 sm:p-8">
       <div className="flex flex-wrap items-start justify-between gap-4">

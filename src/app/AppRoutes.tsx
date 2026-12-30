@@ -1,5 +1,5 @@
 import { Suspense, type ReactNode } from 'react';
-import { Routes, Route, Navigate, Location, useParams } from 'react-router-dom';
+import { Routes, Route, Navigate, Location, useLocation, useParams } from 'react-router-dom';
 import RequireAuth from '../auth/RequireAuth';
 import RequireAdmin from '../auth/RequireAdmin';
 import RequireCoAdmin from '../auth/RequireCoAdmin';
@@ -18,7 +18,6 @@ import {
   AdminBooks,
   MigrateTopics,
   Profile,
-  Karl,
   Notes,
   Timeline,
   DisorderTable,
@@ -80,6 +79,11 @@ interface AppRoutesProps {
 
 // LS-2: загрузка/ошибки/пустота курс-данных скоупятся курсовыми страницами,
 // а не всем приложением — /home, /booking и админка их не ждут.
+function KarlRedirect() {
+  const location = useLocation();
+  return <Navigate to="/profile?tab=karl" state={location.state} replace />;
+}
+
 function CourseDataBoundary({
   status,
   empty = false,
@@ -284,7 +288,7 @@ export function AppRoutes({ location, periodMap, clinicalTopicsMap, generalTopic
           }
         />
         <Route path="/profile" element={<Profile />} />
-        <Route path="/karl" element={<Karl />} />
+        <Route path="/karl" element={<KarlRedirect />} />
         <Route path="/development/intro" element={<CourseIntroPage courseId="development" />} />
         <Route path="/clinical/intro" element={<CourseIntroPage courseId="clinical" />} />
         <Route path="/general/intro" element={<CourseIntroPage courseId="general" />} />

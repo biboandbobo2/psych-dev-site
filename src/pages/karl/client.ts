@@ -18,7 +18,7 @@ export async function callKarl<T>(
   const response = await fetch('/api/karl', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
-    body: JSON.stringify({ action, ...fields, page: location.pathname }),
+    body: JSON.stringify({ action, ...fields }),
   });
   const body: unknown = await response.json();
   if (!response.ok) {

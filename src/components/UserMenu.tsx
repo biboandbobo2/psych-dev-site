@@ -1,3 +1,4 @@
+import { SUPER_ADMIN_EMAIL } from '../constants/superAdmin';
 import { Link, useLocation } from "react-router-dom";
 import { Suspense, lazy, useEffect, useState } from "react";
 import { signOut } from "firebase/auth";
@@ -50,15 +51,15 @@ export default function UserMenu({ user }: UserMenuProps) {
   const { isOpen: isSearchOpen, openSearch, closeSearch } = useContentSearchStore();
   const [pilotUid, setPilotUid] = useState('');
   useEffect(() => {
-    if (!isAdmin && !isSuperAdmin && !isCoAdmin) return;
+    if (!user.emailVerified || user.email?.toLowerCase() !== SUPER_ADMIN_EMAIL) return;
     let live=true;
     void import('../pages/karl/client').then(({callKarl})=>callKarl(user,'status')).then(()=>{
       if(live)setPilotUid(user.uid);
     }).catch(()=>{if(live)setPilotUid('');});
     return ()=>{live=false;};
-  }, [isAdmin,isSuperAdmin,isCoAdmin,user]);
-  const karlLink = pilotUid && pilotUid===user.uid && location.pathname!=='/karl'
-    ? <Link to="/karl" state={{page:location.pathname}} onClick={()=>setIsMobileMenuOpen(false)}
+  }, [user]);
+  const karlLink = pilotUid && pilotUid===user.uid && location.pathname !== '/profile'
+    ? <Link to="/profile?tab=karl" state={{page:location.pathname}} onClick={()=>setIsMobileMenuOpen(false)}
        className="rounded-lg border border-gray-200 px-3 py-2 text-sm font-medium text-gray-800">Карл</Link> : null;
   const currentCourse = useCourseStore((state) => state.currentCourse);
 
