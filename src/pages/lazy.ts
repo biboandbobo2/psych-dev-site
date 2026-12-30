@@ -20,6 +20,7 @@ export const AdminHomePage = /* @__PURE__ */ lazy(() => lazyWithReload(() => imp
 export const AdminTopics = /* @__PURE__ */ lazy(() => lazyWithReload(() => import('./AdminTopics'), 'AdminTopics'));
 export const AdminBooks = /* @__PURE__ */ lazy(() => lazyWithReload(() => import('./AdminBooks'), 'AdminBooks'));
 export const MigrateTopics = /* @__PURE__ */ lazy(() => lazyWithReload(() => import('./MigrateTopics'), 'MigrateTopics'));
+export const Karl = /* @__PURE__ */ lazy(() => lazyWithReload(() => import('./Karl'), 'Karl'));
 export const Profile = /* @__PURE__ */ lazy(() => lazyWithReload(() => import('./Profile'), 'Profile'));
 export const Notes = /* @__PURE__ */ lazy(() => lazyWithReload(() => import('./Notes'), 'Notes'));
 export const Timeline = /* @__PURE__ */ lazy(() => lazyWithReload(() => import('./Timeline'), 'Timeline'));
