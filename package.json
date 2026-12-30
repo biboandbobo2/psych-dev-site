@@ -10,7 +10,7 @@
   },
   "scripts": {
     "dev": "vite",
-    "build": "vite build",
+    "build": "vite build && tsx scripts/platform/generate.ts",
     "lint": "eslint .",
     "check-console": "node scripts/check-console.cjs --all",
     "check-console:staged": "node scripts/check-console.cjs",
