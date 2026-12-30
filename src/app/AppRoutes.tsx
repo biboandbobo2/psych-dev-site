@@ -18,6 +18,7 @@ import {
   AdminBooks,
   MigrateTopics,
   Profile,
+  Karl,
   Notes,
   Timeline,
   DisorderTable,
@@ -283,6 +284,7 @@ export function AppRoutes({ location, periodMap, clinicalTopicsMap, generalTopic
           }
         />
         <Route path="/profile" element={<Profile />} />
+        <Route path="/karl" element={<Karl />} />
         <Route path="/development/intro" element={<CourseIntroPage courseId="development" />} />
         <Route path="/clinical/intro" element={<CourseIntroPage courseId="clinical" />} />
         <Route path="/general/intro" element={<CourseIntroPage courseId="general" />} />

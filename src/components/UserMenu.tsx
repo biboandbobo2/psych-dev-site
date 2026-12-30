@@ -48,6 +48,18 @@ export default function UserMenu({ user }: UserMenuProps) {
   // Чистый со-админ (не super-admin) — для отдельной кнопки в меню.
   const isCoAdminOnly = isCoAdmin && !isSuperAdmin;
   const { isOpen: isSearchOpen, openSearch, closeSearch } = useContentSearchStore();
+  const [pilotUid, setPilotUid] = useState('');
+  useEffect(() => {
+    if (!isAdmin && !isSuperAdmin && !isCoAdmin) return;
+    let live=true;
+    void import('../pages/karl/client').then(({callKarl})=>callKarl(user,'status')).then(()=>{
+      if(live)setPilotUid(user.uid);
+    }).catch(()=>{if(live)setPilotUid('');});
+    return ()=>{live=false;};
+  }, [isAdmin,isSuperAdmin,isCoAdmin,user]);
+  const karlLink = pilotUid && pilotUid===user.uid && location.pathname!=='/karl'
+    ? <Link to="/karl" state={{page:location.pathname}} onClick={()=>setIsMobileMenuOpen(false)}
+       className="rounded-lg border border-gray-200 px-3 py-2 text-sm font-medium text-gray-800">Карл</Link> : null;
   const currentCourse = useCourseStore((state) => state.currentCourse);
 
   useEffect(() => {
@@ -154,6 +166,7 @@ export default function UserMenu({ user }: UserMenuProps) {
           </button>
         )}
 
+        {karlLink}
         {isAdmin && (
           <Link
             to={adminContentLink}
@@ -278,6 +291,7 @@ export default function UserMenu({ user }: UserMenuProps) {
                 <span aria-hidden>💬</span>
                 Обратная связь
               </button>
+              {karlLink}
               {isAdmin && (
                 <Link
                   to={adminContentLink}
