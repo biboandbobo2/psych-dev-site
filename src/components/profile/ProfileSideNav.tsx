@@ -2,7 +2,7 @@ import { useState, type ReactNode } from 'react';
 import { FeedbackModal } from '../FeedbackModal';
 import { LogoutConfirmModal } from '../LogoutConfirmModal';
 
-export type ProfileTab = 'achievements' | 'history' | 'courses' | 'study' | 'ai';
+export type ProfileTab = 'achievements' | 'history' | 'courses' | 'study' | 'ai' | 'karl';
 
 const PATHS: Record<string, ReactNode> = {
   achievements: <path d="M12 3l2.7 5.6 6.1.9-4.4 4.3 1 6.1L12 17l-5.4 2.9 1-6.1L3.2 9.5l6.1-.9z" />,
@@ -10,6 +10,7 @@ const PATHS: Record<string, ReactNode> = {
   study: <><path d="M4 6h16M4 12h10M4 18h7" /><circle cx="18" cy="16" r="3" /></>,
   ai: <><circle cx="7" cy="16" r="3.5" /><path d="M9.5 13.5L20 3M16 7l3 3" /></>,
   history: <><path d="M3 12a9 9 0 1 0 3-6.7L3 8" /><path d="M3 3v5h5M12 7v5l3 2" /></>,
+  karl: <><circle cx="12" cy="12" r="8" /><path d="M8 12h8M12 8v8" /></>,
   feedback: <path d="M4 5h16v11H9l-5 4z" />,
   logout: <><path d="M10 4H5v16h5" /><path d="M14 8l4 4-4 4M18 12H9" /></>,
 };

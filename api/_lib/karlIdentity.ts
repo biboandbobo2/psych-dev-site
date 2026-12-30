@@ -1,3 +1,4 @@
+import { SUPER_ADMIN_EMAIL } from '../../src/constants/superAdmin.js';
 import { createHash, randomBytes } from 'node:crypto';
 import type { VercelRequest } from '@vercel/node';
 import { getAuth, type UserRecord } from 'firebase-admin/auth';
@@ -16,7 +17,7 @@ export function digest(value: string) {
 }
 export function capabilities(user: Pick<UserRecord, 'email' | 'customClaims'>) {
   const claims = user.customClaims || {};
-  const allCourses = user.email === 'biboandbobo2@gmail.com';
+  const allCourses = user.email === SUPER_ADMIN_EMAIL;
   const courses: string[] =
     claims.role === 'admin' && Array.isArray(claims.editableCourses)
       ? claims.editableCourses.filter((course: unknown) => typeof course === 'string')
@@ -29,6 +30,7 @@ export function requireMember(user: UserRecord, member: FirebaseFirestore.Docume
     user.disabled ||
     !user.emailVerified ||
     !user.email ||
+    user.email.toLowerCase() !== SUPER_ADMIN_EMAIL ||
     member.emailHash !== digest(user.email.toLowerCase())
   )
     throw new PilotError();

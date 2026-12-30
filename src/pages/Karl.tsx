@@ -44,7 +44,10 @@ function KarlContent({ user }: { user: User }) {
           ) {
             throw new Error('Не удалось получить ссылку для привязки');
           }
-          if (active.current) setLink(url.href);
+          if (active.current) {
+            setLink(url.href);
+            window.location.assign(url.href);
+          }
         } else {
           await callKarl<unknown>(user, action);
           if (active.current) {
@@ -75,6 +78,14 @@ function KarlContent({ user }: { user: User }) {
     };
   }, [run]);
 
+  useEffect(() => {
+    const refresh = () => {
+      if (document.visibilityState === 'visible') void run('status');
+    };
+    document.addEventListener('visibilitychange', refresh);
+    return () => document.removeEventListener('visibilitychange', refresh);
+  }, [run]);
+
   if (denied)
     return (
       <div className="mx-auto max-w-2xl rounded-[22px] border border-border bg-card p-8">
@@ -83,54 +94,117 @@ function KarlContent({ user }: { user: User }) {
     );
 
   return (
-    <main className="mx-auto max-w-5xl space-y-6">
-      <header className="rounded-[28px] border border-border bg-pastel-sage px-6 py-8 sm:px-10 sm:py-10">
-        <p className="mb-3 text-xs font-semibold uppercase tracking-[0.16em] text-muted">
-          DOM Academy · помощник
-        </p>
-        <h1 className="font-display text-4xl text-ink sm:text-5xl">Карл</h1>
-        <p className="mt-3 max-w-2xl leading-relaxed text-ink">
-          Рабочее пространство для связи с Карлом и управления доступом к материалам академии.
-        </p>
-      </header>
-      {status?.linked && typeof page === 'string' && (
-        <section className="rounded-2xl bg-card border border-border p-5">
-          <p>Открытая страница · {page}</p>
-          <button
-            className={secondary + ' mt-3'}
-            disabled={shared}
-            onClick={() => {
-              void callKarl(user, 'context', { code: page })
-                .then(() => setShared(true))
-                .catch(() => setError('Не удалось передать страницу.'));
-            }}
-          >
-            {shared ? 'Адрес передан на 15 минут' : 'Передать Карлу адрес страницы'}
-          </button>
-        </section>
-      )}
-      {error && (
-        <div role="alert" className="rounded-2xl border border-border bg-card p-4 text-sm text-ink">
-          {error}{' '}
-          <button type="button" className="ml-2 underline" onClick={() => void run('status')}>
-            Повторить
-          </button>
+    <div className="space-y-4">
+      <section className="rounded-[24px] border border-border bg-card p-5 sm:p-8">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <h1 className="font-display text-4xl text-ink">Карл</h1>
+          {status?.linked && (
+            <span className="inline-flex items-center gap-2 text-sm text-muted">
+              <span className="h-2 w-2 rounded-full bg-emerald-600" aria-hidden />
+              Telegram подключён
+            </span>
+          )}
         </div>
-      )}
-      {!status && !error && <p className="px-2 text-muted">Загружаем настройки…</p>}
-      {status && (
-        <div className="grid gap-6 md:grid-cols-2">
-          <section className="rounded-[24px] border border-border bg-card p-6 sm:p-8">
-            <p className="text-xs font-semibold uppercase tracking-[0.14em] text-muted">Telegram</p>
-            <h2 className="mt-2 font-display text-2xl text-ink">
-              {status.linked ? 'Аккаунт привязан' : 'Свяжите аккаунты'}
-            </h2>
-            <p className="mt-3 text-sm leading-relaxed text-muted">
-              Личные вопросы и сообщения отправляйте Карлу только в личном чате с ботом.
+        {status?.linked ? (
+          <>
+            <p className="mt-4 leading-relaxed text-ink">
+              Задайте вопрос в Telegram. Если попросите Карла внести правку или забронировать кабинет, здесь
+              появится черновик для подтверждения.
             </p>
-            {status.linked ? (
+            <a
+              className={button + ' mt-5'}
+              href="https://t.me/Dom_Academy_bot"
+              target="_blank"
+              rel="noopener noreferrer"
+            >
+              Написать Карлу
+            </a>
+          </>
+        ) : status ? (
+          <>
+            <p className="mt-4 leading-relaxed text-ink">
+              Подключите Telegram, чтобы спрашивать Карла о своих бронированиях. В чате нажмите кнопку
+              «Старт». Вводить это слово вручную не нужно.
+            </p>
+            <button
+              type="button"
+              className={button + ' mt-5'}
+              disabled={busy}
+              onClick={() => void run('link')}
+            >
+              {link ? 'Получить новую ссылку' : 'Подключить Telegram'}
+            </button>
+            {link && (
+              <p className="mt-3 text-sm text-muted">
+                <a className="text-accent underline" href={link}>
+                  Открыть Telegram
+                </a>{' '}
+                · Ссылка действует 5 минут.
+                <button
+                  type="button"
+                  className="ml-2 underline"
+                  disabled={busy}
+                  onClick={() => void run('status')}
+                >
+                  Проверить подключение
+                </button>
+              </p>
+            )}
+          </>
+        ) : (
+          !error && <p className="mt-4 text-muted">Проверяем подключение…</p>
+        )}
+        {status?.linked && typeof page === 'string' && page !== '/profile' && page !== '/' && (
+          <div className="mt-5 border-t border-border pt-4">
+            <p className="break-all text-sm text-muted">Открытая страница · {page}</p>
+            <button
+              className={secondary + ' mt-3'}
+              disabled={shared}
+              onClick={() => {
+                void callKarl(user, 'context', { code: page })
+                  .then(() => setShared(true))
+                  .catch(() => setError('Не удалось передать страницу.'));
+              }}
+            >
+              {shared ? 'Адрес передан на 15 минут' : 'Передать Карлу адрес страницы'}
+            </button>
+          </div>
+        )}
+        {error && (
+          <div role="alert" className="mt-4 text-sm text-ink">
+            {error}{' '}
+            <button type="button" className="ml-2 underline" onClick={() => void run('status')}>
+              Повторить
+            </button>
+          </div>
+        )}
+      </section>
+      {status?.linked && <PilotDraft user={user} />}
+      {status && (
+        <div className="divide-y divide-border rounded-[24px] border border-border bg-card">
+          <details className="px-5 py-4 sm:px-8">
+            <summary className="cursor-pointer font-medium text-ink">История бронирований</summary>
+            <div className="mt-4">
+              <BookingHistory user={user} />
+            </div>
+          </details>
+          <details className="px-5 py-4 sm:px-8">
+            <summary className="cursor-pointer font-medium text-ink">Настройки и доступ</summary>
+            <dl className="mt-4 space-y-3 text-sm">
+              <div>
+                <dt className="text-muted">Публикация</dt>
+                <dd>{status.canPublish ? 'Разрешена' : 'Недоступна'}</dd>
+              </div>
+              <div>
+                <dt className="text-muted">Курсы</dt>
+                <dd>
+                  {status.allCourses ? 'Все курсы' : status.courses.join(', ') || 'Нет доступных курсов'}
+                </dd>
+              </div>
+            </dl>
+            {status.linked && (
               <button
-                className={`${secondary} mt-6`}
+                className={secondary + ' mt-5'}
                 disabled={busy}
                 onClick={() => {
                   if (window.confirm('Отвязать Telegram от аккаунта?')) void run('unlink');
@@ -138,62 +212,11 @@ function KarlContent({ user }: { user: User }) {
               >
                 Отвязать Telegram
               </button>
-            ) : (
-              <>
-                <p className="mt-4 text-sm leading-relaxed text-muted">
-                  Получите ссылку, откройте бота и нажмите «Старт». Ссылка действует 5 минут.
-                </p>
-                <div className="mt-6 flex flex-wrap gap-3">
-                  {!link ? (
-                    <button className={button} disabled={busy} onClick={() => void run('link')}>
-                      Получить ссылку
-                    </button>
-                  ) : (
-                    <a className={button} href={link} target="_blank" rel="noopener noreferrer">
-                      Открыть бота в Telegram
-                    </a>
-                  )}
-                  <button className={secondary} disabled={busy} onClick={() => void run('status')}>
-                    Проверить привязку
-                  </button>
-                </div>
-                {link && (
-                  <button
-                    className="mt-4 text-sm text-muted underline"
-                    disabled={busy}
-                    onClick={() => void run('link')}
-                  >
-                    Получить новую ссылку
-                  </button>
-                )}
-              </>
             )}
-          </section>
-          <section className="rounded-[24px] border border-border bg-card p-6 sm:p-8">
-            <p className="text-xs font-semibold uppercase tracking-[0.14em] text-muted">Ваши права</p>
-            <h2 className="mt-2 font-display text-2xl text-ink">Доступ к материалам</h2>
-            <dl className="mt-5 space-y-4 text-sm">
-              <div>
-                <dt className="text-muted">Публикация</dt>
-                <dd className="mt-1 text-ink">{status.canPublish ? 'Разрешена' : 'Недоступна'}</dd>
-              </div>
-              <div>
-                <dt className="text-muted">Курсы</dt>
-                <dd className="mt-1 break-words text-ink">
-                  {status.allCourses
-                    ? 'Все курсы'
-                    : status.courses.length
-                      ? status.courses.join(', ')
-                      : 'Нет доступных курсов'}
-                </dd>
-              </div>
-            </dl>
-          </section>
+          </details>
         </div>
       )}
-      {status && <PilotDraft user={user} />}
-      {status && <BookingHistory user={user} />}
-    </main>
+    </div>
   );
 }
 

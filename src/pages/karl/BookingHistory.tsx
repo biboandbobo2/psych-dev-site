@@ -81,7 +81,7 @@ export default function BookingHistory({ user }: { user: User }) {
   }
 
   return (
-    <section className="rounded-[24px] border border-border bg-card p-6 sm:p-8">
+    <section className="pb-2">
       <div className="flex flex-wrap items-start justify-between gap-4">
         <div>
           <p className="text-xs font-semibold uppercase tracking-[0.14em] text-muted">Кабинеты</p>
